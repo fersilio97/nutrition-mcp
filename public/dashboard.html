@@ -4078,6 +4078,16 @@
                 box-shadow: inset 2px 0 var(--line);
                 padding-left: var(--s3);
             }
+            .meals-table tr.child-row td.item-name {
+                box-shadow:
+                    inset 2px 0 var(--line),
+                    inset calc(var(--s3) + 2px) 0 var(--surface),
+                    inset calc(var(--s3) + 4px) 0 var(--line);
+                padding-left: calc(var(--s3) * 2 + 4px);
+            }
+            .meals-table tr.child-row td {
+                color: var(--ink-3, var(--ink-2));
+            }
             .item-amount {
                 width: 5em;
             }
@@ -13636,6 +13646,8 @@
                 let mealFlash = "";
                 let mealFlashTimer = 0;
                 const openMealItems = new Set();
+                // Recipe lines whose ingredients are shown: "<mealId>:<itemIndex>".
+                const openItemChildren = new Set();
                 const todayOpenMealItems = new Set();
                 function replaceMealEverywhere(mealId, meal) {
                     if (data && Array.isArray(data.meals))
@@ -13668,6 +13680,16 @@
                         if (f) f.remove();
                     }, 6000);
                 }
+                // "2 servings", "2 cans"; measures (g, ml) never take a plural.
+                function unitFor(item) {
+                    const u = String((item && item.unit) || "");
+                    return Number(item && item.amount) !== 1 &&
+                        ["serving", "can", "cup", "slice", "bottle"].indexOf(
+                            u,
+                        ) >= 0
+                        ? u + "s"
+                        : u;
+                }
                 function itemName(item) {
                     return String((item && item.name) || "");
                 }
@@ -13684,7 +13706,9 @@
                                     ? ' id="meal-items-' + esc(m.id) + '"'
                                     : "") +
                                 '><td class="item-empty"></td><td class="item-empty"></td><td class="d item-name">' +
-                                '<span class="item-name-content"><span class="item-label">' +
+                                '<span class="item-name-content">' +
+                                childToggle(m, itemIndex, item) +
+                                '<span class="item-label">' +
                                 esc(itemName(item)) +
                                 '</span><span class="item-quantity' +
                                 (editing ? "" : " item-quantity-readonly") +
@@ -13701,7 +13725,9 @@
                                       '"><span class="item-unit">' +
                                       esc(item.unit) +
                                       "</span>"
-                                    : esc(item.amount) + " " + esc(item.unit)) +
+                                    : esc(item.amount) +
+                                      " " +
+                                      esc(unitFor(item))) +
                                 "</span></span>" +
                                 '</td><td class="n k item-num" data-l="kcal">' +
                                 nz(item.calories) +
@@ -13748,7 +13774,75 @@
                                       '" data-item-index="' +
                                       itemIndex +
                                       '">Edit</button>') +
-                                "</td></tr>"
+                                "</td></tr>" +
+                                renderChildRows(m, itemIndex, item, sod)
+                            );
+                        })
+                        .join("");
+                }
+                // Third level (idea 208): a recipe line opens its ingredients.
+                // Read-only here: the recipe's servings are edited on its own
+                // row, and every ingredient scales with them.
+                function childToggle(m, itemIndex, item) {
+                    const kids = (item && item.children) || [];
+                    if (!kids.length) return "";
+                    const key = m.id + ":" + itemIndex;
+                    return (
+                        '<button type="button" class="item-toggle" data-item-children="' +
+                        esc(key) +
+                        '" aria-expanded="' +
+                        openItemChildren.has(key) +
+                        '" aria-label="Show the ' +
+                        kids.length +
+                        " ingredients of " +
+                        esc(itemName(item)) +
+                        '"><span class="chev" aria-hidden="true">›</span></button>'
+                    );
+                }
+                function renderChildRows(m, itemIndex, item, sod) {
+                    const kids = (item && item.children) || [];
+                    if (
+                        !kids.length ||
+                        !openItemChildren.has(m.id + ":" + itemIndex)
+                    )
+                        return "";
+                    return kids
+                        .map(function (c) {
+                            return (
+                                '<tr class="item-row child-row"><td class="item-empty"></td><td class="item-empty"></td><td class="d item-name">' +
+                                '<span class="item-name-content"><span class="item-label">' +
+                                esc(itemName(c)) +
+                                '</span><span class="item-quantity item-quantity-readonly">' +
+                                esc(c.amount) +
+                                " " +
+                                esc(c.unit) +
+                                "</span></span>" +
+                                '</td><td class="n k item-num" data-l="kcal">' +
+                                nz(c.calories) +
+                                "</td>" +
+                                [
+                                    "protein_g",
+                                    "carbs_g",
+                                    "fat_g",
+                                    "fiber_g",
+                                    "sugar_g",
+                                ]
+                                    .map(function (k, i) {
+                                        return (
+                                            '<td class="n mac item-num" data-l="' +
+                                            ["P", "C", "F", "Fib", "Sug"][i] +
+                                            '">' +
+                                            nz(c[k]) +
+                                            "</td>"
+                                        );
+                                    })
+                                    .join("") +
+                                (sod
+                                    ? '<td class="n mac item-num" data-l="Na">' +
+                                      nz(c.sodium_mg) +
+                                      "</td>"
+                                    : "") +
+                                '<td class="e item-actions"></td></tr>'
                             );
                         })
                         .join("");
@@ -13773,6 +13867,18 @@
                     paint();
                 }
                 $("meals-body").addEventListener("click", function (ev) {
+                    const kidsToggle = ev.target.closest(
+                        "[data-item-children]",
+                    );
+                    if (kidsToggle) {
+                        const key = kidsToggle.dataset.itemChildren;
+                        if (openItemChildren.has(key))
+                            openItemChildren.delete(key);
+                        else openItemChildren.add(key);
+                        contentDirty.meals = true;
+                        paint();
+                        return;
+                    }
                     const toggle = ev.target.closest("[data-meal-items]");
                     if (toggle) {
                         const id = toggle.dataset.mealItems;
