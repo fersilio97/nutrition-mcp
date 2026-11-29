@@ -40,8 +40,11 @@ export function loomConfigFor(
 }
 
 export interface LoomCandidate {
-    kind: "recipe" | "food";
+    kind: "recipe" | "food" | "meal";
     id: string;
+    /** meal: number of items and its totals */
+    items?: number;
+    totals?: Record<string, number | null>;
     slug?: string;
     name: string;
     matched?: string;
@@ -66,6 +69,7 @@ export interface LoomApi {
     ): Promise<{ ambiguous: boolean; candidates: LoomCandidate[] }>;
     recipe(slug: string): Promise<LoomRecipe | null>;
     food(id: string): Promise<LoomFood | null>;
+    meal(id: string): Promise<LoomMeal | null>;
 }
 
 export class LoomUnavailableError extends Error {}
@@ -114,6 +118,10 @@ export function loomApi(
             const body = await get(`/foods/${encodeURIComponent(id)}`);
             return body ? ((body.food ?? body) as unknown as LoomFood) : null;
         },
+        async meal(id) {
+            const body = await get(`/meals/${encodeURIComponent(id)}`);
+            return body ? ((body.meal ?? body) as unknown as LoomMeal) : null;
+        },
     };
 }
 
@@ -124,42 +132,87 @@ export interface LoomItemRef {
     food?: string;
     amount?: number;
     unit?: "g" | "ml" | "piece";
+    /** A saved Loom meal (lentejas + pan): all its recipes and foods are logged. */
+    meal?: string;
+}
+
+/** A saved meal as GET /meals/:id returns it (loom#4). */
+export interface LoomMeal {
+    id: string;
+    name: string;
+    items: {
+        kind: "recipe" | "food";
+        recipe?: string;
+        servings?: number;
+        food_id?: string;
+        amount?: number;
+        unit?: "g" | "ml" | "piece";
+    }[];
 }
 
 /**
  * Turn log_meal's `loom_items` into meal items, adding up the figures here
- * rather than trusting the model's arithmetic. Every failure names the entry
- * so the model can fix it or fall back to estimating that one food.
+ * rather than trusting the model's arithmetic. A saved meal expands into its
+ * recipes and foods, each resolved exactly like a direct entry (so a recipe
+ * keeps its ingredient tree). Every failure names the entry so the model can
+ * fix it or fall back to estimating that one food.
  */
 export async function resolveLoomItems(
     api: LoomApi,
     refs: LoomItemRef[],
 ): Promise<{ ok: true; items: MealItem[] } | { ok: false; error: string }> {
     const items: MealItem[] = [];
+    const one = async (
+        ref: LoomItemRef,
+        label: string,
+    ): Promise<string | null> => {
+        if (ref.recipe) {
+            const recipe = await api.recipe(ref.recipe);
+            if (!recipe)
+                return `${label}: no Loom recipe "${ref.recipe}". Use manage_recipes action 'find' for the slug.`;
+            items.push(itemForRecipe(recipe, ref.servings ?? 1));
+        } else {
+            const food = await api.food(ref.food!);
+            if (!food)
+                return `${label}: no Loom food "${ref.food}". Use manage_recipes action 'find' for the id.`;
+            items.push(itemForFood(food, ref.amount, ref.unit));
+        }
+        return null;
+    };
     for (const [i, ref] of refs.entries()) {
         const label = `loom_items[${i}]`;
-        if ((ref.recipe ? 1 : 0) + (ref.food ? 1 : 0) !== 1)
+        if (
+            (ref.recipe ? 1 : 0) + (ref.food ? 1 : 0) + (ref.meal ? 1 : 0) !==
+            1
+        )
             return {
                 ok: false,
-                error: `${label}: give exactly one of recipe (a slug) or food (an id).`,
+                error: `${label}: give exactly one of recipe (a slug), food (an id) or meal (an id).`,
             };
         try {
-            if (ref.recipe) {
-                const recipe = await api.recipe(ref.recipe);
-                if (!recipe)
+            if (ref.meal) {
+                const meal = await api.meal(ref.meal);
+                if (!meal)
                     return {
                         ok: false,
-                        error: `${label}: no Loom recipe "${ref.recipe}". Use manage_recipes action 'find' for the slug.`,
+                        error: `${label}: no Loom meal "${ref.meal}". Use manage_recipes action 'find' for the id.`,
                     };
-                items.push(itemForRecipe(recipe, ref.servings ?? 1));
+                for (const [j, it] of meal.items.entries()) {
+                    const err = await one(
+                        it.kind === "recipe"
+                            ? { recipe: it.recipe, servings: it.servings }
+                            : {
+                                  food: it.food_id,
+                                  amount: it.amount,
+                                  unit: it.unit,
+                              },
+                        `${label} (meal "${meal.name}", item ${j + 1})`,
+                    );
+                    if (err) return { ok: false, error: err };
+                }
             } else {
-                const food = await api.food(ref.food!);
-                if (!food)
-                    return {
-                        ok: false,
-                        error: `${label}: no Loom food "${ref.food}". Use manage_recipes action 'find' for the id.`,
-                    };
-                items.push(itemForFood(food, ref.amount, ref.unit));
+                const err = await one(ref, label);
+                if (err) return { ok: false, error: err };
             }
         } catch (e) {
             if (e instanceof LoomFoodError || e instanceof LoomUnavailableError)
@@ -181,6 +234,10 @@ export function formatCandidates(
     if (!result.candidates.length)
         return `Nothing in Loom matches "${q}". Estimate it and log it with items as usual.`;
     const lines = result.candidates.map((c) => {
+        if (c.kind === "meal") {
+            const t = c.totals ?? {};
+            return `- saved meal "${c.name}" id=${c.id} (${c.items ?? "?"} items; ${fmt(t.kcal)} kcal in all; match ${c.score})`;
+        }
         if (c.kind === "recipe") {
             const p = c.per_serving ?? {};
             const figures =
@@ -216,5 +273,5 @@ export function formatCandidates(
         : exact
           ? `Loom matches for "${q}" (best first; the first is an exact match):`
           : `No exact Loom match for "${q}"; these only share words with it. Use one only if the user confirms it's the same dish or food; otherwise estimate it and log it with items.`;
-    return `${head}\n${lines.join("\n")}\nLog with log_meal loom_items: {recipe: slug, servings} or {food: id, amount, unit}. A recipe without figures can't be logged from Loom.`;
+    return `${head}\n${lines.join("\n")}\nLog with log_meal loom_items: {recipe: slug, servings}, {food: id, amount, unit} or {meal: id} (a saved meal logs all its parts). A recipe without figures can't be logged from Loom.`;
 }

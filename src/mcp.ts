@@ -1858,6 +1858,12 @@ export function registerTools(
                         "food: amount eaten (default: the food's typical portion).",
                     ),
                 unit: z.enum(["g", "ml", "piece"]).optional(),
+                meal: z
+                    .string()
+                    .optional()
+                    .describe(
+                        "A saved Loom meal's id (e.g. lentejas + pan), from manage_recipes 'find': every recipe and food in it is logged.",
+                    ),
             }),
         )
         .min(1)
@@ -1867,7 +1873,7 @@ export function registerTools(
             "Foods and recipes from the user's Loom food database. The server looks up each one and computes its figures, so send no nutrients for these. Combine with `items` for anything not in Loom.",
         );
     const LOOM_LOG_MEAL_TEXT = loom
-        ? "\n\nLoom food database: this user's recipes and regular foods live in Loom. Before estimating a homemade dish or a food they eat often, call manage_recipes action 'find' with its name. A match goes in `loom_items` ({recipe: slug, servings} or {food: id, amount, unit}), and the server computes the figures, ingredients included. If 'find' reports several matches, ask the user which one before logging. Anything with no match (a restaurant plate, a new product) goes in `items` with your own estimate, as usual. Both can be sent in one call."
+        ? "\n\nLoom food database: this user's recipes, regular foods and saved meals (a usual combination such as lentejas + pan) live in Loom. Before estimating a homemade dish, a food they eat often or a usual combination, call manage_recipes action 'find' with its name. A match goes in `loom_items` ({recipe: slug, servings}, {food: id, amount, unit} or {meal: id}, which logs every part of a saved meal), and the server computes the figures, ingredients included. If 'find' reports several matches, ask the user which one before logging. Anything with no match (a restaurant plate, a new product) goes in `items` with your own estimate, as usual. Both can be sent in one call."
         : "";
 
     server.registerTool(
@@ -5002,7 +5008,7 @@ export function registerTools(
                 "action 'delete': by recipe id. " +
                 "action 'log': log `servings` of a recipe (by exact name or id) as a meal now, or at logged_at; the meal is described as 'Name (N servings)' and marked source 'recipe'. Use it whenever the user names a saved recipe instead of calling log_meal." +
                 (loom
-                    ? " action 'find': search the user's Loom food database (their recipe book and regular foods, with stores such as Costco) by `query`. Call it for every homemade dish or regular food before estimating, then log the matches with log_meal `loom_items`. 'list', 'save' and 'log' cover only the older saved recipes."
+                    ? " action 'find': search the user's Loom food database (their recipe book, regular foods with stores such as Costco, and saved meals) by `query`. Call it for every homemade dish or regular food before estimating, then log the matches with log_meal `loom_items`. 'list', 'save' and 'log' cover only the older saved recipes."
                     : ""),
             annotations: {
                 readOnlyHint: false,

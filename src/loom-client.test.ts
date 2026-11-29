@@ -55,6 +55,39 @@ const fake: LoomApi = {
     search: async () => ({ ambiguous: false, candidates: [] }),
     recipe: async (slug) => (slug === recipe.slug ? recipe : null),
     food: async (id) => (id === yogur.id ? yogur : null),
+    // Shaped like loom#4 GET /meals/:id: a usual combination, e.g. lentejas + pan.
+    meal: async (id) =>
+        id === "m1"
+            ? {
+                  id: "m1",
+                  name: "Chilindrón + yogur",
+                  items: [
+                      {
+                          kind: "recipe" as const,
+                          recipe: "pollo-al-chilindron",
+                          servings: 1,
+                      },
+                      {
+                          kind: "food" as const,
+                          food_id: "f1",
+                          amount: 125,
+                          unit: "g" as const,
+                      },
+                  ],
+              }
+            : id === "m-broken"
+              ? {
+                    id: "m-broken",
+                    name: "Roto",
+                    items: [
+                        {
+                            kind: "recipe" as const,
+                            recipe: "gone",
+                            servings: 1,
+                        },
+                    ],
+                }
+              : null,
 };
 
 describe("resolveLoomItems", () => {
@@ -98,6 +131,64 @@ describe("resolveLoomItems", () => {
             ok: false,
             error: expect.stringContaining("has no figures yet"),
         });
+    });
+});
+
+describe("saved meals", () => {
+    test("a saved meal logs every part, each resolved like a direct entry", async () => {
+        const r = await resolveLoomItems(fake, [
+            { meal: "m1" },
+            { food: "f1", amount: 250 },
+        ]);
+        expect(r.ok).toBe(true);
+        if (!r.ok) return;
+        expect(
+            r.items.map((i) => [i.name, i.amount, i.unit, i.calories]),
+        ).toEqual([
+            ["Pollo al chilindrón", 1, "serving", 440],
+            ["Yogur griego natural", 125, "g", 73.8],
+            ["Yogur griego natural", 250, "g", 147.5],
+        ]);
+    });
+
+    test("a broken part names the meal and the item", async () => {
+        const r = await resolveLoomItems(fake, [{ meal: "m-broken" }]);
+        expect(r).toEqual({
+            ok: false,
+            error: expect.stringContaining(
+                'loom_items[0] (meal "Roto", item 1): no Loom recipe "gone"',
+            ),
+        });
+        expect(await resolveLoomItems(fake, [{ meal: "nope" }])).toEqual({
+            ok: false,
+            error: expect.stringContaining('no Loom meal "nope"'),
+        });
+        expect(
+            await resolveLoomItems(fake, [{ meal: "m1", food: "f1" }]),
+        ).toEqual({
+            ok: false,
+            error: expect.stringContaining("exactly one of"),
+        });
+    });
+
+    test("find lists a saved meal with its total", () => {
+        const text = formatCandidates("lentejas con pan", {
+            ambiguous: false,
+            candidates: [
+                {
+                    kind: "meal",
+                    id: "m9",
+                    name: "Lentejas con pan",
+                    score: 1,
+                    items: 2,
+                    totals: { kcal: 610 },
+                },
+            ],
+        });
+        expect(text).toContain(
+            'saved meal "Lentejas con pan" id=m9 (2 items; 610 kcal in all',
+        );
+        expect(text).toContain("{meal: id}");
     });
 });
 
