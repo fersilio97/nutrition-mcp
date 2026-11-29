@@ -107,15 +107,11 @@ describe("one ingredient of a logged recipe", () => {
         expect(editChild(items(), 0, 9, 10).ok).toBe(false);
         expect(editChild(items(), 0, 0, 0).ok).toBe(false);
         expect(editChild(items(), 5, 0, 10).ok).toBe(false);
-        const one = removeChild(
-            removeChild(items(), 0, 0).ok
-                ? (removeChild(items(), 0, 0) as { value: never }).value
-                : [],
-            0,
-            0,
-        );
-        expect(one.ok).toBe(true);
-        if (!one.ok) return;
+        // 3 ingredients -> remove two -> the last one can't go
+        const two = removeChild(items(), 0, 0);
+        if (!two.ok) throw new Error(two.error);
+        const one = removeChild(two.value, 0, 0);
+        if (!one.ok) throw new Error(one.error);
         expect(removeChild(one.value, 0, 0)).toEqual({
             ok: false,
             error: "That is the only ingredient left; remove the whole line instead.",
