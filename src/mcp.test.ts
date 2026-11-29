@@ -1,4 +1,5 @@
 import type { Recipe, RecipeDraft } from "./recipes.js";
+import { itemForRecipe } from "./loom-food.js";
 import { test, expect, describe, mock, beforeEach, afterAll } from "bun:test";
 import { z } from "zod";
 import {
@@ -5254,19 +5255,35 @@ describe("dashboard API", () => {
             meal({
                 logged_at: now,
                 items_label: "Desayuno dieta",
+                // A Loom recipe line with its ingredients (idea 208), shaped
+                // by the same function the preview uses, so a real meal with
+                // a recipe tree has the keys the preview shows.
                 items: [
-                    {
-                        name: "Huevos",
-                        amount: 3,
-                        unit: "piece",
-                        calories: 216,
-                        protein_g: 18.9,
-                        carbs_g: 1.1,
-                        fat_g: 14.4,
-                        fiber_g: 0,
-                        sugar_g: 1.1,
-                        source: "estimate",
-                    },
+                    itemForRecipe(
+                        {
+                            id: "r1",
+                            slug: "huevos",
+                            title: "Huevos revueltos",
+                            servings: 1,
+                            macros_source: "ingredients",
+                            derived: { complete: true, servings: 1 },
+                            ingredients: [
+                                {
+                                    position: 1,
+                                    name: "Huevos",
+                                    grams: 150,
+                                    macros_from: "food",
+                                    kcal: 216,
+                                    protein_g: 18.9,
+                                    carbs_g: 1.1,
+                                    fat_g: 14.4,
+                                    fiber_g: 0,
+                                    sugar_g: 1.1,
+                                },
+                            ],
+                        },
+                        1,
+                    ),
                 ],
             }),
         ];

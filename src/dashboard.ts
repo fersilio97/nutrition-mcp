@@ -68,6 +68,19 @@ import {
 } from "./meal-items.js";
 import { setupChecklist } from "./onboarding.js";
 import {
+    checkFoodForm,
+    checkRecipeForm,
+    editChild,
+    removeChild,
+    servingNote,
+} from "./loom-forms.js";
+import {
+    LoomUnavailableError,
+    loomApi,
+    loomConfigFor,
+    type LoomApi,
+} from "./loom-client.js";
+import {
     checkLoggedServings,
     checkRecipe,
     recipeMealDescription,
@@ -1758,6 +1771,187 @@ export async function deleteMealItemFromDashboard(
     return { status: 200, json: { ok: true, meal: mealViewOf(saved) } };
 }
 
+// ---- Idea 208: one ingredient of a logged recipe line ----------------------
+
+async function saveChildChange(
+    userId: string,
+    id: string,
+    change: (
+        items: MealItem[],
+    ) => { ok: true; value: MealItem[] } | { ok: false; error: string },
+): Promise<Reply> {
+    const notFound: Reply = { status: 404, json: { error: "not_found" } };
+    if (!UUID_RE.test(id)) return notFound;
+    const meal = await getMealById(userId, id);
+    if (!meal?.items) return notFound;
+    const next = change(meal.items);
+    if (!next.ok) return invalid(next.error);
+    const saved = await updateMeal(userId, id, {
+        items: next.value,
+        description: describeItems(next.value, meal.items_label),
+    });
+    return { status: 200, json: { ok: true, meal: mealViewOf(saved) } };
+}
+
+/** Change one ingredient's amount; its recipe line and the meal follow. */
+export function patchMealChildFromDashboard(
+    userId: string,
+    id: string,
+    index: number,
+    child: number,
+    body: unknown,
+): Promise<Reply> {
+    const amount = checkItemAmount(body);
+    if (!amount.ok) return Promise.resolve(invalid(amount.error));
+    return saveChildChange(userId, id, (items) =>
+        editChild(items, index, child, amount.value),
+    );
+}
+
+/** Leave one ingredient out; the recipe line becomes the sum of the rest. */
+export function deleteMealChildFromDashboard(
+    userId: string,
+    id: string,
+    index: number,
+    child: number,
+): Promise<Reply> {
+    return saveChildChange(userId, id, (items) =>
+        removeChild(items, index, child),
+    );
+}
+
+// ---- Idea 208: food and recipe forms that write to Loom --------------------
+// Only for users switched on in LOOM_USER_IDS; for anyone else the routes
+// answer { enabled: false } / 404, so the page shows no Loom forms.
+
+type LoomReply = {
+    status: 200 | 201 | 400 | 404 | 409 | 502;
+    json: Record<string, unknown>;
+};
+const loomOff: LoomReply = { status: 404, json: { error: "loom_off" } };
+
+async function withLoom(
+    userId: string,
+    run: (api: LoomApi) => Promise<LoomReply>,
+    api?: LoomApi,
+): Promise<LoomReply> {
+    const cfg = api ? null : loomConfigFor(userId);
+    if (!api && !cfg) return loomOff;
+    try {
+        return await run(api ?? loomApi(cfg!));
+    } catch (e) {
+        if (e instanceof LoomUnavailableError)
+            return {
+                status: 502,
+                json: {
+                    error: "loom_unavailable",
+                    error_description: e.message,
+                },
+            };
+        throw e;
+    }
+}
+
+function loomError(
+    status: number,
+    body: Record<string, unknown> | null,
+    what: string,
+): LoomReply {
+    if (status === 409)
+        return {
+            status: 409,
+            json: {
+                error: "duplicate",
+                error_description: `A ${what} with that name already exists.`,
+            },
+        };
+    if (status === 400)
+        return {
+            status: 400,
+            json: {
+                error: "invalid_request",
+                error_description: `Loom refused the ${what}.`,
+                detail: body,
+            },
+        };
+    return {
+        status: 502,
+        json: {
+            error: "loom_error",
+            error_description: `Loom answered ${status}.`,
+        },
+    };
+}
+
+export function loomFoodsFromDashboard(
+    userId: string,
+    q: string,
+    api?: LoomApi,
+): Promise<LoomReply> {
+    return withLoom(
+        userId,
+        async (l) => ({
+            status: 200,
+            json: { foods: await l.foods(q.slice(0, 120)) },
+        }),
+        api,
+    );
+}
+
+export function createLoomFoodFromDashboard(
+    userId: string,
+    body: unknown,
+    api?: LoomApi,
+): Promise<LoomReply> {
+    const checked = checkFoodForm(body);
+    if (!checked.ok) return Promise.resolve(invalid(checked.error));
+    return withLoom(
+        userId,
+        async (l) => {
+            const res = await l.send("POST", "/foods", checked.value);
+            return res.status === 201
+                ? { status: 201, json: { ok: true, food: res.body } }
+                : loomError(res.status, res.body, "food");
+        },
+        api,
+    );
+}
+
+/**
+ * Create the recipe from catalog foods in grams, set what one serving is,
+ * then derive: its figures are the sum of its ingredients from the start.
+ */
+export function createLoomRecipeFromDashboard(
+    userId: string,
+    body: unknown,
+    api?: LoomApi,
+): Promise<LoomReply> {
+    const checked = checkRecipeForm(body);
+    if (!checked.ok) return Promise.resolve(invalid(checked.error));
+    const note = servingNote(body);
+    return withLoom(
+        userId,
+        async (l) => {
+            const created = await l.send("POST", "/recipes", checked.value);
+            if (created.status !== 201)
+                return loomError(created.status, created.body, "recipe");
+            const slug = String(created.body?.slug ?? checked.value.slug);
+            const path = `/recipes/${encodeURIComponent(slug)}`;
+            if (note) await l.send("PATCH", path, { serving_note: note });
+            const derived = await l.send("POST", `${path}/macros/derive`, {});
+            return {
+                status: 201,
+                json: {
+                    ok: true,
+                    slug,
+                    derived: derived.body?.derived ?? derived.body,
+                },
+            };
+        },
+        api,
+    );
+}
+
 // ---- Logging a meal from the page (no LLM) --------------------------------
 
 // Every numeric a meal can carry, with its bound. Blank is NOT zero here: an
@@ -2665,6 +2859,78 @@ export function createDashboardRouter(): Hono {
             return c.json(res.json, res.status);
         },
     );
+
+    const childIndexes = (c: {
+        req: { param: (k: string) => string | undefined };
+    }) => {
+        const n = (k: string) => {
+            const raw = c.req.param(k) ?? "";
+            return /^\d+$/.test(raw) ? Number(raw) : -1;
+        };
+        return [n("index"), n("child")] as const;
+    };
+    dash.patch(
+        "/api/dashboard/meals/:id/items/:index/children/:child",
+        authenticateBearer,
+        async (c) => {
+            const body = await readObject(c);
+            if (!body) return c.json({ error: "invalid_request" }, 400);
+            const [index, child] = childIndexes(c);
+            const res = await patchMealChildFromDashboard(
+                c.get("userId") as string,
+                c.req.param("id") ?? "",
+                index,
+                child,
+                body,
+            );
+            return c.json(res.json, res.status);
+        },
+    );
+    dash.delete(
+        "/api/dashboard/meals/:id/items/:index/children/:child",
+        authenticateBearer,
+        async (c) => {
+            const [index, child] = childIndexes(c);
+            const res = await deleteMealChildFromDashboard(
+                c.get("userId") as string,
+                c.req.param("id") ?? "",
+                index,
+                child,
+            );
+            return c.json(res.json, res.status);
+        },
+    );
+
+    // Loom food database (idea 208): the page asks whether it is on, then
+    // lists foods for the recipe builder and creates foods and recipes.
+    dash.get("/api/dashboard/loom", authenticateBearer, (c) =>
+        c.json({ enabled: loomConfigFor(c.get("userId") as string) != null }),
+    );
+    dash.get("/api/dashboard/loom/foods", authenticateBearer, async (c) => {
+        const res = await loomFoodsFromDashboard(
+            c.get("userId") as string,
+            c.req.query("q") ?? "",
+        );
+        return c.json(res.json, res.status);
+    });
+    dash.post("/api/dashboard/loom/foods", authenticateBearer, async (c) => {
+        const body = await readObject(c);
+        if (!body) return c.json({ error: "invalid_request" }, 400);
+        const res = await createLoomFoodFromDashboard(
+            c.get("userId") as string,
+            body,
+        );
+        return c.json(res.json, res.status);
+    });
+    dash.post("/api/dashboard/loom/recipes", authenticateBearer, async (c) => {
+        const body = await readObject(c);
+        if (!body) return c.json({ error: "invalid_request" }, 400);
+        const res = await createLoomRecipeFromDashboard(
+            c.get("userId") as string,
+            body,
+        );
+        return c.json(res.json, res.status);
+    });
 
     // Edit one of the user's meals from the Meals tab — update_meal's rules.
     dash.patch("/api/dashboard/meals/:id", authenticateBearer, async (c) => {

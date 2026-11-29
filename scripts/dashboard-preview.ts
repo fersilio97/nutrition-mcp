@@ -81,6 +81,12 @@ import {
     scaleItem,
     totalsFromItems,
 } from "../src/meal-items.js";
+import {
+    checkFoodForm,
+    checkRecipeForm,
+    editChild,
+    removeChild,
+} from "../src/loom-forms.js";
 
 // The same CSP production sends for /dashboard (src/dashboard-fixture.test.ts
 // keeps the two in step), so a CSP violation shows up here before prod.
@@ -147,6 +153,106 @@ function applyQuery(url: URL) {
         `[preview] scenario=${state.scenario} delay=${state.delay} fail=${state.fail || "none"}`,
     );
 }
+
+// Idea 208: the preview's stand-in for Loom's food catalog (per 100 g).
+type PreviewFood = {
+    id: string;
+    name: string;
+    store?: string;
+    kcal: number;
+    protein_g?: number;
+    carbs_g?: number;
+    fat_g?: number;
+    fiber_g?: number;
+    sugar_g?: number;
+    default_amount?: number;
+    default_unit?: string;
+    grams_per_piece?: number;
+};
+const PREVIEW_FOODS: PreviewFood[] = [
+    {
+        id: "f-patata",
+        name: "Patata",
+        kcal: 77,
+        protein_g: 2,
+        carbs_g: 17,
+        fat_g: 0.1,
+        fiber_g: 2.2,
+        sugar_g: 0.8,
+    },
+    {
+        id: "f-aove",
+        name: "Aceite de oliva virgen extra",
+        kcal: 884,
+        fat_g: 100,
+        protein_g: 0,
+        carbs_g: 0,
+        fiber_g: 0,
+        sugar_g: 0,
+    },
+    {
+        id: "f-huevo",
+        name: "Huevo",
+        kcal: 143,
+        protein_g: 12.6,
+        carbs_g: 0.7,
+        fat_g: 9.5,
+        fiber_g: 0,
+        sugar_g: 0.4,
+        grams_per_piece: 50,
+        default_amount: 1,
+        default_unit: "piece",
+    },
+    {
+        id: "f-cebolla",
+        name: "Cebolla",
+        kcal: 40,
+        protein_g: 1.1,
+        carbs_g: 9.3,
+        fat_g: 0.1,
+        fiber_g: 1.7,
+        sugar_g: 4.2,
+    },
+    {
+        id: "f-yogur",
+        name: "Yogur griego natural",
+        store: "Costco",
+        kcal: 59,
+        protein_g: 10.2,
+        carbs_g: 3.6,
+        fat_g: 0.4,
+        fiber_g: 0,
+        sugar_g: 3.2,
+        default_amount: 125,
+        default_unit: "g",
+    },
+    {
+        id: "f-pan",
+        name: "Pan de masa madre",
+        kcal: 260,
+        protein_g: 9,
+        carbs_g: 51,
+        fat_g: 1.6,
+        fiber_g: 2.5,
+        sugar_g: 1.4,
+    },
+    {
+        id: "f-lentejas",
+        name: "Lentejas cocidas",
+        kcal: 116,
+        protein_g: 9,
+        carbs_g: 20,
+        fat_g: 0.4,
+        fiber_g: 7.9,
+        sugar_g: 1.8,
+    },
+];
+const norm = (t: string) =>
+    t
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
 
 const authed = (req: Request) =>
     req.headers.get("Authorization") === `Bearer ${TOKEN}`;
@@ -814,6 +920,124 @@ const server = Bun.serve({
                 ok: true,
                 meal: mealSummary({ ...meal, ...e.mealPatches[id] }),
             });
+        }
+        // Idea 208: one ingredient of a recipe line (same rules as the server).
+        const childMatch =
+            /^\/api\/dashboard\/meals\/([^/]+)\/items\/([^/]+)\/children\/([^/]+)$/.exec(
+                path,
+            );
+        if (childMatch && (req.method === "PATCH" || req.method === "DELETE")) {
+            if (!authed(req)) return json({ error: "invalid_token" }, 401);
+            const id = decodeURIComponent(childMatch[1]!);
+            const n = (v: string) => (/^\d+$/.test(v) ? Number(v) : -1);
+            const [index, child] = [n(childMatch[2]!), n(childMatch[3]!)];
+            const tz = scenarioTz(state.scenario);
+            const fx = scenarioWithEdits(
+                state.scenario,
+                todayInTz(tz),
+                edits(),
+            );
+            const meal = fx.meals.find((m) => m.id === id);
+            if (!meal?.items) return json({ error: "not_found" }, 404);
+            let next;
+            if (req.method === "PATCH") {
+                const b = await readJson(req);
+                if (!b) return json({ error: "invalid_request" }, 400);
+                const checked = checkItemAmount(b);
+                if (!checked.ok) return invalid(checked.error);
+                next = editChild(meal.items, index, child, checked.value);
+            } else next = removeChild(meal.items, index, child);
+            if (!next.ok) return invalid(next.error);
+            const items = next.value;
+            const e = edits();
+            e.mealPatches ??= {};
+            e.mealPatches[id] = {
+                ...e.mealPatches[id],
+                items,
+                description: describeItems(items, meal.items_label),
+                items_label: meal.items_label,
+                ...totalsFromItems(items),
+            };
+            return json({
+                ok: true,
+                meal: mealSummary({ ...meal, ...e.mealPatches[id] }),
+            });
+        }
+        // Idea 208: a small in-memory Loom so the food and recipe forms work.
+        if (path === "/api/dashboard/loom" && req.method === "GET") {
+            if (!authed(req)) return json({ error: "invalid_token" }, 401);
+            return json({ enabled: true });
+        }
+        if (path === "/api/dashboard/loom/foods" && req.method === "GET") {
+            if (!authed(req)) return json({ error: "invalid_token" }, 401);
+            const q = norm(url.searchParams.get("q") ?? "");
+            return json({
+                foods: PREVIEW_FOODS.filter(
+                    (f) => !q || norm(f.name).includes(q),
+                ),
+            });
+        }
+        if (path === "/api/dashboard/loom/foods" && req.method === "POST") {
+            if (!authed(req)) return json({ error: "invalid_token" }, 401);
+            const checked = checkFoodForm(await readJson(req));
+            if (!checked.ok) return invalid(checked.error);
+            if (
+                PREVIEW_FOODS.some(
+                    (f) => norm(f.name) === norm(String(checked.value.name)),
+                )
+            )
+                return json(
+                    {
+                        error: "duplicate",
+                        error_description:
+                            "A food with that name already exists.",
+                    },
+                    409,
+                );
+            const food = {
+                id: crypto.randomUUID(),
+                status: "active",
+                ...checked.value,
+            } as unknown as PreviewFood;
+            PREVIEW_FOODS.push(food);
+            return json({ ok: true, food }, 201);
+        }
+        if (path === "/api/dashboard/loom/recipes" && req.method === "POST") {
+            if (!authed(req)) return json({ error: "invalid_token" }, 401);
+            const checked = checkRecipeForm(await readJson(req));
+            if (!checked.ok) return invalid(checked.error);
+            const r = checked.value as {
+                slug: string;
+                servings: number;
+                ingredients: { food_id: string; grams: number }[];
+            };
+            const per: Record<string, number> = {};
+            for (const line of r.ingredients) {
+                const f = PREVIEW_FOODS.find((x) => x.id === line.food_id);
+                for (const k of [
+                    "kcal",
+                    "protein_g",
+                    "carbs_g",
+                    "fat_g",
+                    "fiber_g",
+                    "sugar_g",
+                ] as const)
+                    per[k] =
+                        (per[k] ?? 0) +
+                        (Number(f?.[k] ?? 0) * line.grams) / 100 / r.servings;
+            }
+            return json(
+                {
+                    ok: true,
+                    slug: r.slug,
+                    derived: {
+                        complete: true,
+                        servings: r.servings,
+                        per_serving: per,
+                    },
+                },
+                201,
+            );
         }
         const delMatch = /^\/api\/dashboard\/meals\/([^/]+)$/.exec(path);
         if (req.method === "DELETE" && delMatch) {

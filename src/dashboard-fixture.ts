@@ -44,6 +44,7 @@ import type {
     WeightEntry,
 } from "./supabase.js";
 import { describeItems, totalsFromItems, type MealItem } from "./meal-items.js";
+import { itemForFood, itemForRecipe } from "./loom-food.js";
 
 export const SCENARIOS = [
     "full",
@@ -1012,9 +1013,110 @@ export function scenarioWithEdits(
             items: stewItems,
             description: describeItems(stewItems),
         });
+        // Idea 208's own example, built by the real Loom arithmetic: "2
+        // raciones de tortilla de patata y 1 yogur" -> a recipe line that
+        // opens into its ingredients, plus a catalog food from Costco.
+        const tortillaItems: MealItem[] = [
+            itemForRecipe(
+                {
+                    id: "r-tortilla",
+                    slug: "tortilla-de-patata",
+                    title: "Tortilla de patata",
+                    servings: 4,
+                    macros_source: "ingredients",
+                    derived: { complete: true, servings: 4 },
+                    ingredients: [
+                        {
+                            position: 1,
+                            name: "Patata",
+                            grams: 1000,
+                            macros_from: "food",
+                            kcal: 770,
+                            protein_g: 20,
+                            carbs_g: 170,
+                            fat_g: 1,
+                            fiber_g: 22,
+                            sugar_g: 8,
+                        },
+                        {
+                            position: 2,
+                            name: "Aceite de oliva",
+                            grams: 200,
+                            macros_from: "food",
+                            kcal: 1768,
+                            protein_g: 0,
+                            carbs_g: 0,
+                            fat_g: 200,
+                            fiber_g: 0,
+                            sugar_g: 0,
+                        },
+                        {
+                            position: 3,
+                            name: "Huevos",
+                            grams: 400,
+                            macros_from: "food",
+                            kcal: 572,
+                            protein_g: 50.4,
+                            carbs_g: 2.8,
+                            fat_g: 38,
+                            fiber_g: 0,
+                            sugar_g: 1.6,
+                        },
+                        {
+                            position: 4,
+                            name: "Cebolla",
+                            grams: 200,
+                            macros_from: "food",
+                            kcal: 80,
+                            protein_g: 2.2,
+                            carbs_g: 18.6,
+                            fat_g: 0.2,
+                            fiber_g: 3.4,
+                            sugar_g: 8.4,
+                        },
+                        {
+                            position: 5,
+                            name: "Sal",
+                            negligible: true,
+                            macros_from: "negligible",
+                        },
+                    ],
+                },
+                2,
+            ),
+            itemForFood({
+                id: "f-yogur",
+                name: "Yogur griego natural (Costco)",
+                store: "Costco",
+                source: "label",
+                kcal: 59,
+                protein_g: 10.2,
+                carbs_g: 3.6,
+                fat_g: 0.4,
+                fiber_g: 0,
+                sugar_g: 3.2,
+                default_amount: 125,
+                default_unit: "g",
+            }),
+        ];
+        const tortillaDinner = makeMeal(
+            `m-${today}-tortilla-dinner`,
+            today,
+            21,
+            5,
+            "dinner",
+            1669,
+            () => 0.5,
+            tz,
+        );
+        Object.assign(tortillaDinner, totalsFromItems(tortillaItems), {
+            items: tortillaItems,
+            description: describeItems(tortillaItems),
+            source: "recipe",
+        });
         // The scenario object is cached and this runs on every API call, so
         // add each seeded meal only once.
-        for (const seeded of [breakfastRecipe, bread, dinner])
+        for (const seeded of [breakfastRecipe, bread, dinner, tortillaDinner])
             if (!fx.meals.some((m) => m.id === seeded.id))
                 fx.meals.push(seeded);
     }

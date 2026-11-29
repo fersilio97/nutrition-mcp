@@ -2718,6 +2718,78 @@
             .lm {
                 margin: 0 0 var(--gap-block);
             }
+            .form-grid > .fdb-sec {
+                margin: 0;
+                padding: var(--s2) var(--s3);
+                background: var(--surface);
+                font-weight: 600;
+            }
+            .form-grid > .fdb-sec span {
+                font-weight: 400;
+                color: var(--ink-2);
+                font-size: var(--fs-small);
+            }
+            /* Recipe builder: one compact row per ingredient — food, grams,
+               its kcal, remove — aligned on the inputs, not the labels. */
+            #fdb-lines {
+                margin: var(--s3) 0 var(--s2);
+                display: grid;
+                gap: var(--s2);
+            }
+            .fdb-line {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) 7.5rem 5.5rem 2.25rem;
+                align-items: start;
+                gap: var(--s2) var(--s3);
+                padding-bottom: var(--s2);
+                border-bottom: 1px solid var(--line);
+            }
+            .fdb-line > .field {
+                margin: 0;
+                display: grid;
+                gap: var(--s1);
+            }
+            .fdb-line > .fdb-line-kcal,
+            .fdb-line > [data-fdb-remove-line] {
+                margin-top: calc(var(--fs-small) * 1.5 + var(--s1) + 0.55rem);
+            }
+            .fdb-line-kcal {
+                color: var(--ink-2);
+                text-align: right;
+                font-variant-numeric: tabular-nums;
+                white-space: nowrap;
+            }
+            .fdb-picker[readonly] {
+                border-color: transparent;
+                background: transparent;
+                padding-left: 0;
+                font-weight: 600;
+                cursor: default;
+            }
+            .fdb-line [data-fdb-change] {
+                justify-self: start;
+                width: auto;
+            }
+            .fdb-results {
+                display: grid;
+                gap: var(--s1);
+                max-height: 12rem;
+                overflow: auto;
+            }
+            #fdb-totals {
+                font-variant-numeric: tabular-nums;
+            }
+            @media (max-width: 640px) {
+                .fdb-line {
+                    grid-template-columns: minmax(0, 1fr) 6rem 2.25rem;
+                }
+                .fdb-line > .fdb-line-kcal {
+                    grid-column: 1 / -1;
+                    grid-row: 2;
+                    margin-top: 0;
+                    text-align: left;
+                }
+            }
             .lm.compact {
                 margin-bottom: var(--s5);
             }
@@ -4077,6 +4149,16 @@
             .meals-table tr.item-row td.item-name {
                 box-shadow: inset 2px 0 var(--line);
                 padding-left: var(--s3);
+            }
+            .meals-table tr.child-row td.item-name {
+                box-shadow:
+                    inset 2px 0 var(--line),
+                    inset calc(var(--s3) + 2px) 0 var(--surface),
+                    inset calc(var(--s3) + 4px) 0 var(--line);
+                padding-left: calc(var(--s3) * 2 + 4px);
+            }
+            .meals-table tr.child-row td {
+                color: var(--ink-3, var(--ink-2));
             }
             .item-amount {
                 width: 5em;
@@ -13633,9 +13715,12 @@
                 let mealEditId = null;
                 let mealDraft = null;
                 let mealItemEdit = null;
+                let childEdit = null;
                 let mealFlash = "";
                 let mealFlashTimer = 0;
                 const openMealItems = new Set();
+                // Recipe lines whose ingredients are shown: "<mealId>:<itemIndex>".
+                const openItemChildren = new Set();
                 const todayOpenMealItems = new Set();
                 function replaceMealEverywhere(mealId, meal) {
                     if (data && Array.isArray(data.meals))
@@ -13668,6 +13753,16 @@
                         if (f) f.remove();
                     }, 6000);
                 }
+                // "2 servings", "2 cans"; measures (g, ml) never take a plural.
+                function unitFor(item) {
+                    const u = String((item && item.unit) || "");
+                    return Number(item && item.amount) !== 1 &&
+                        ["serving", "can", "cup", "slice", "bottle"].indexOf(
+                            u,
+                        ) >= 0
+                        ? u + "s"
+                        : u;
+                }
                 function itemName(item) {
                     return String((item && item.name) || "");
                 }
@@ -13684,7 +13779,9 @@
                                     ? ' id="meal-items-' + esc(m.id) + '"'
                                     : "") +
                                 '><td class="item-empty"></td><td class="item-empty"></td><td class="d item-name">' +
-                                '<span class="item-name-content"><span class="item-label">' +
+                                '<span class="item-name-content">' +
+                                childToggle(m, itemIndex, item) +
+                                '<span class="item-label">' +
                                 esc(itemName(item)) +
                                 '</span><span class="item-quantity' +
                                 (editing ? "" : " item-quantity-readonly") +
@@ -13701,7 +13798,9 @@
                                       '"><span class="item-unit">' +
                                       esc(item.unit) +
                                       "</span>"
-                                    : esc(item.amount) + " " + esc(item.unit)) +
+                                    : esc(item.amount) +
+                                      " " +
+                                      esc(unitFor(item))) +
                                 "</span></span>" +
                                 '</td><td class="n k item-num" data-l="kcal">' +
                                 nz(item.calories) +
@@ -13748,6 +13847,119 @@
                                       '" data-item-index="' +
                                       itemIndex +
                                       '">Edit</button>') +
+                                "</td></tr>" +
+                                renderChildRows(m, itemIndex, item, sod)
+                            );
+                        })
+                        .join("");
+                }
+                // Third level (idea 208): a recipe line opens its ingredients.
+                // Read-only here: the recipe's servings are edited on its own
+                // row, and every ingredient scales with them.
+                function childToggle(m, itemIndex, item) {
+                    const kids = (item && item.children) || [];
+                    if (!kids.length) return "";
+                    const key = m.id + ":" + itemIndex;
+                    return (
+                        '<button type="button" class="item-toggle" data-item-children="' +
+                        esc(key) +
+                        '" aria-expanded="' +
+                        openItemChildren.has(key) +
+                        '" aria-label="Show the ' +
+                        kids.length +
+                        " ingredients of " +
+                        esc(itemName(item)) +
+                        '"><span class="chev" aria-hidden="true">›</span></button>'
+                    );
+                }
+                function renderChildRows(m, itemIndex, item, sod) {
+                    const kids = (item && item.children) || [];
+                    if (
+                        !kids.length ||
+                        !openItemChildren.has(m.id + ":" + itemIndex)
+                    )
+                        return "";
+                    return kids
+                        .map(function (c, childIndex) {
+                            const editing =
+                                childEdit &&
+                                childEdit.mealId === m.id &&
+                                childEdit.index === itemIndex &&
+                                childEdit.child === childIndex;
+                            return (
+                                '<tr class="item-row child-row"><td class="item-empty"></td><td class="item-empty"></td><td class="d item-name">' +
+                                '<span class="item-name-content"><span class="item-label">' +
+                                esc(itemName(c)) +
+                                '</span><span class="item-quantity' +
+                                (editing ? "" : " item-quantity-readonly") +
+                                '">' +
+                                (editing
+                                    ? '<input class="input item-amount" type="number" min="0" step="any" value="' +
+                                      esc(c.amount) +
+                                      '" data-child-amount="' +
+                                      esc(m.id) +
+                                      '" data-item-index="' +
+                                      itemIndex +
+                                      '" data-child-index="' +
+                                      childIndex +
+                                      '" aria-label="Amount of ' +
+                                      esc(itemName(c)) +
+                                      '"><span class="item-unit">' +
+                                      esc(c.unit) +
+                                      "</span>"
+                                    : esc(c.amount) + " " + esc(c.unit)) +
+                                "</span></span>" +
+                                '</td><td class="n k item-num" data-l="kcal">' +
+                                nz(c.calories) +
+                                "</td>" +
+                                [
+                                    "protein_g",
+                                    "carbs_g",
+                                    "fat_g",
+                                    "fiber_g",
+                                    "sugar_g",
+                                ]
+                                    .map(function (k, i) {
+                                        return (
+                                            '<td class="n mac item-num" data-l="' +
+                                            ["P", "C", "F", "Fib", "Sug"][i] +
+                                            '">' +
+                                            nz(c[k]) +
+                                            "</td>"
+                                        );
+                                    })
+                                    .join("") +
+                                (sod
+                                    ? '<td class="n mac item-num" data-l="Na">' +
+                                      nz(c.sodium_mg) +
+                                      "</td>"
+                                    : "") +
+                                '<td class="e item-actions">' +
+                                (editing
+                                    ? '<button type="button" class="btn-edit" data-save-child="' +
+                                      esc(m.id) +
+                                      '" data-item-index="' +
+                                      itemIndex +
+                                      '" data-child-index="' +
+                                      childIndex +
+                                      '">Save</button><button type="button" class="btn-edit" data-cancel-child>Cancel</button><button type="button" class="btn-edit" data-remove-child="' +
+                                      esc(m.id) +
+                                      '" data-item-index="' +
+                                      itemIndex +
+                                      '" data-child-index="' +
+                                      childIndex +
+                                      '">' +
+                                      (childEdit.confirm
+                                          ? "Confirm remove"
+                                          : "Remove") +
+                                      "</button>"
+                                    : '<button type="button" class="btn-edit" data-edit-child="' +
+                                      esc(m.id) +
+                                      '" data-item-index="' +
+                                      itemIndex +
+                                      '" data-child-index="' +
+                                      childIndex +
+                                      '">Edit</button>') +
                                 "</td></tr>"
                             );
                         })
@@ -13763,6 +13975,18 @@
                         body,
                     );
                 }
+                function writeChildChange(id, index, child, method, body) {
+                    return writeJson(
+                        method,
+                        "/api/dashboard/meals/" +
+                            encodeURIComponent(id) +
+                            "/items/" +
+                            index +
+                            "/children/" +
+                            child,
+                        body,
+                    );
+                }
                 function showItemError(res) {
                     setMealFlash(
                         (res.body && res.body.message) ||
@@ -13773,6 +13997,18 @@
                     paint();
                 }
                 $("meals-body").addEventListener("click", function (ev) {
+                    const kidsToggle = ev.target.closest(
+                        "[data-item-children]",
+                    );
+                    if (kidsToggle) {
+                        const key = kidsToggle.dataset.itemChildren;
+                        if (openItemChildren.has(key))
+                            openItemChildren.delete(key);
+                        else openItemChildren.add(key);
+                        contentDirty.meals = true;
+                        paint();
+                        return;
+                    }
                     const toggle = ev.target.closest("[data-meal-items]");
                     if (toggle) {
                         const id = toggle.dataset.mealItems;
@@ -13784,6 +14020,7 @@
                     }
                     const editItem = ev.target.closest("[data-edit-item]");
                     if (editItem) {
+                        childEdit = null;
                         mealItemEdit = {
                             mealId: editItem.dataset.editItem,
                             index: Number(editItem.dataset.itemIndex),
@@ -13791,6 +14028,105 @@
                         };
                         contentDirty.meals = true;
                         paint();
+                        return;
+                    }
+                    const editChild = ev.target.closest("[data-edit-child]");
+                    if (editChild) {
+                        mealItemEdit = null;
+                        childEdit = {
+                            mealId: editChild.dataset.editChild,
+                            index: Number(editChild.dataset.itemIndex),
+                            child: Number(editChild.dataset.childIndex),
+                            confirm: false,
+                        };
+                        contentDirty.meals = true;
+                        paint();
+                        return;
+                    }
+                    if (ev.target.closest("[data-cancel-child]")) {
+                        childEdit = null;
+                        contentDirty.meals = true;
+                        paint();
+                        return;
+                    }
+                    const saveChild = ev.target.closest("[data-save-child]");
+                    if (saveChild) {
+                        const id = saveChild.dataset.saveChild,
+                            index = Number(saveChild.dataset.itemIndex),
+                            child = Number(saveChild.dataset.childIndex);
+                        const input = $("meals-body").querySelector(
+                            '[data-child-amount="' +
+                                CSS.escape(id) +
+                                '"][data-item-index="' +
+                                index +
+                                '"][data-child-index="' +
+                                child +
+                                '"]',
+                        );
+                        if (!input || !input.value || Number(input.value) <= 0)
+                            return;
+                        saveChild.disabled = true;
+                        writeChildChange(id, index, child, "PATCH", {
+                            amount: Number(input.value),
+                        })
+                            .then(function (res) {
+                                if (!res.ok) return showItemError(res);
+                                childEdit = null;
+                                replaceMealEverywhere(id, res.body.meal);
+                                openMealItems.add(id);
+                                openItemChildren.add(id + ":" + index);
+                                contentDirty.meals = true;
+                                paint();
+                                refresh();
+                            })
+                            .catch(function () {
+                                setMealFlash("Could not reach the server.");
+                                contentDirty.meals = true;
+                                paint();
+                            });
+                        return;
+                    }
+                    const removeChild = ev.target.closest(
+                        "[data-remove-child]",
+                    );
+                    if (removeChild) {
+                        const id = removeChild.dataset.removeChild,
+                            index = Number(removeChild.dataset.itemIndex),
+                            child = Number(removeChild.dataset.childIndex);
+                        if (
+                            !childEdit ||
+                            childEdit.mealId !== id ||
+                            childEdit.index !== index ||
+                            childEdit.child !== child ||
+                            !childEdit.confirm
+                        ) {
+                            childEdit = {
+                                mealId: id,
+                                index: index,
+                                child: child,
+                                confirm: true,
+                            };
+                            contentDirty.meals = true;
+                            paint();
+                            return;
+                        }
+                        removeChild.disabled = true;
+                        writeChildChange(id, index, child, "DELETE")
+                            .then(function (res) {
+                                if (!res.ok) return showItemError(res);
+                                childEdit = null;
+                                replaceMealEverywhere(id, res.body.meal);
+                                openMealItems.add(id);
+                                openItemChildren.add(id + ":" + index);
+                                contentDirty.meals = true;
+                                paint();
+                                refresh();
+                            })
+                            .catch(function () {
+                                setMealFlash("Could not reach the server.");
+                                contentDirty.meals = true;
+                                paint();
+                            });
                         return;
                     }
                     if (ev.target.closest("[data-cancel-item]")) {
@@ -14523,7 +14859,12 @@
                             contentDirty.today = true;
                             contentDirty.meals = true;
                             // Never re-render under a form being typed into.
-                            if (!$("lm-form")) paint();
+                            if (
+                                !$("lm-form") &&
+                                !$("fdb-food-form") &&
+                                !$("fdb-recipe-form")
+                            )
+                                paint();
                         })
                         .catch(function () {});
                 }
@@ -14531,6 +14872,13 @@
                 // of servings; the server scales the recipe's per-serving figures.
                 let recipes = [];
                 let recipesLoaded = false;
+                let loomEnabled = false;
+                let fdbOpen = "";
+                let fdbFlash = "";
+                let fdbFoodDraft = null;
+                let fdbRecipeDraft = null;
+                let fdbSearchTimer = 0;
+                let fdbSearchSeq = 0;
                 let recipeServings = 1;
                 function loadRecipes() {
                     fetch("/api/dashboard/recipes", authHeader())
@@ -14540,9 +14888,243 @@
                             recipes = b.recipes || [];
                             recipesLoaded = true;
                             contentDirty.meals = true;
-                            if (!$("lm-form")) paint();
+                            if (
+                                !$("lm-form") &&
+                                !$("fdb-food-form") &&
+                                !$("fdb-recipe-form")
+                            )
+                                paint();
                         })
                         .catch(function () {});
+                }
+                function loadLoom() {
+                    fetch("/api/dashboard/loom", authHeader())
+                        .then((r) => (r.ok ? r.json() : null))
+                        .then(function (b) {
+                            loomEnabled = !!(b && b.enabled);
+                            contentDirty.meals = true;
+                            if (
+                                !$("lm-form") &&
+                                !$("fdb-food-form") &&
+                                !$("fdb-recipe-form")
+                            )
+                                paint();
+                        })
+                        .catch(function () {
+                            loomEnabled = false;
+                        });
+                }
+                function fdbFoodForm() {
+                    const d = fdbFoodDraft || {};
+                    // One ruled grid like the other forms: who it is, its
+                    // figures per 100 g, then its usual portion.
+                    function field(key, label, type, extra, wide) {
+                        return (
+                            '<label class="field' +
+                            (wide ? " wide" : "") +
+                            '">' +
+                            esc(label) +
+                            '<input class="input" id="fdb-' +
+                            esc(key) +
+                            '" name="' +
+                            esc(key) +
+                            '" type="' +
+                            type +
+                            '"' +
+                            (type === "number"
+                                ? ' min="0" step="any" inputmode="decimal"'
+                                : "") +
+                            (extra || "") +
+                            ' value="' +
+                            esc(d[key] == null ? "" : d[key]) +
+                            '"></label>'
+                        );
+                    }
+                    function select(key, label, options, hiddenWrap) {
+                        return (
+                            '<label class="field"' +
+                            (hiddenWrap ? ' id="' + hiddenWrap + '"' : "") +
+                            ">" +
+                            esc(label) +
+                            '<select class="input" id="fdb-' +
+                            esc(key) +
+                            '" name="' +
+                            esc(key) +
+                            '">' +
+                            options
+                                .map(function (o) {
+                                    return (
+                                        '<option value="' +
+                                        esc(o[0]) +
+                                        '"' +
+                                        (String(d[key] || options[0][0]) ===
+                                        o[0]
+                                            ? " selected"
+                                            : "") +
+                                        ">" +
+                                        esc(o[1]) +
+                                        "</option>"
+                                    );
+                                })
+                                .join("") +
+                            "</select></label>"
+                        );
+                    }
+                    const unit = d.default_unit || "g";
+                    return (
+                        '<form id="fdb-food-form" class="lm-form" novalidate><div class="form-grid">' +
+                        field(
+                            "name",
+                            "Name*",
+                            "text",
+                            ' maxlength="120" required autocomplete="off"',
+                            true,
+                        ) +
+                        field("brand", "Brand", "text", ' maxlength="60"') +
+                        '<label class="field">Store<input class="input" id="fdb-store" name="store" list="fdb-stores" maxlength="60" value="' +
+                        esc(d.store || "") +
+                        '"><datalist id="fdb-stores"><option>Costco</option><option>Sprouts</option><option>Mercadona</option></datalist></label>' +
+                        '<p class="fdb-sec wide">Per 100 g <span>(100 ml for a drink). Leave a figure blank if you don’t know it: blank is saved as unknown, not 0.</span></p>' +
+                        field("kcal", "kcal*", "number", " required") +
+                        field("protein_g", "Protein g", "number") +
+                        field("carbs_g", "Carbs g", "number") +
+                        field("fat_g", "Fat g", "number") +
+                        field("fiber_g", "Fiber g", "number") +
+                        field("sugar_g", "Sugar g", "number") +
+                        '<p class="fdb-sec wide">Usual portion <span>(optional, so logging it needs no amount)</span></p>' +
+                        field("default_amount", "Amount", "number") +
+                        select("default_unit", "Unit", [
+                            ["g", "g"],
+                            ["ml", "ml"],
+                            ["piece", "piece"],
+                        ]) +
+                        '<label class="field" id="fdb-piece-wrap"' +
+                        (unit === "piece" ? "" : " hidden") +
+                        '>Grams per piece<input class="input" id="fdb-grams_per_piece" name="grams_per_piece" type="number" min="0" step="any" inputmode="decimal" value="' +
+                        esc(d.grams_per_piece || "") +
+                        '"></label><label class="field" id="fdb-density-wrap"' +
+                        (unit === "ml" ? "" : " hidden") +
+                        '>Density (g/ml)<input class="input" id="fdb-ml_to_g" name="ml_to_g" type="number" min="0" step="any" inputmode="decimal" value="' +
+                        esc(d.ml_to_g || "") +
+                        '"></label>' +
+                        select("source", "Figures come from", [
+                            ["estimate", "My estimate"],
+                            ["label", "The label"],
+                        ]) +
+                        '</div><div class="form-foot"><button class="btn primary" type="submit">Save food</button><button class="btn" type="button" data-fdb-cancel>Cancel</button><span class="b-status" id="fdb-food-status" role="status"></span></div></form>'
+                    );
+                }
+                function fdbRecipeForm() {
+                    const d = fdbRecipeDraft || {
+                        lines: [{ query: "", food: null }],
+                    };
+                    return (
+                        '<form id="fdb-recipe-form" class="lm-form" novalidate><div class="form-grid"><label class="field">Name*<input class="input" id="fdb-title" maxlength="120" required value="' +
+                        esc(d.title || "") +
+                        '"></label><label class="field">Servings*<input class="input" id="fdb-servings" type="number" min="0.25" step="0.25" required value="' +
+                        esc(d.servings || 2) +
+                        '"></label><label class="field wide">One serving is<input class="input" id="fdb-serving-note" placeholder="1 plato" value="' +
+                        esc(d.serving_note || "") +
+                        '"></label></div><div id="fdb-lines">' +
+                        d.lines
+                            .map(function (line, i) {
+                                const food = line.food;
+                                return (
+                                    '<div class="fdb-line" data-line="' +
+                                    i +
+                                    '"><label class="field">Ingredient<input class="input fdb-picker" data-picker="' +
+                                    i +
+                                    '" value="' +
+                                    esc(food ? food.name : line.query || "") +
+                                    '"' +
+                                    (food ? " readonly" : "") +
+                                    ' aria-label="Ingredient ' +
+                                    (i + 1) +
+                                    '">' +
+                                    (food
+                                        ? '<button type="button" class="btn-edit" data-fdb-change="' +
+                                          i +
+                                          '">change</button>'
+                                        : '<div class="fdb-results" role="listbox" data-results="' +
+                                          i +
+                                          '"></div>') +
+                                    '</label><label class="field">Grams<input class="input fdb-grams" data-grams="' +
+                                    i +
+                                    '" type="number" min="0" step="any" value="' +
+                                    esc(line.grams || "") +
+                                    '"' +
+                                    (food ? "" : " disabled") +
+                                    '></label><span class="fdb-line-kcal">' +
+                                    (food && line.grams
+                                        ? Math.round(
+                                              (Number(food.kcal || 0) *
+                                                  Number(line.grams)) /
+                                                  100,
+                                          ) + " kcal"
+                                        : "— kcal") +
+                                    '</span><button type="button" class="btn-edit" data-fdb-remove-line="' +
+                                    i +
+                                    '" aria-label="Remove ' +
+                                    esc(food ? food.name : "ingredient") +
+                                    '">×</button></div>'
+                                );
+                            })
+                            .join("") +
+                        '</div><button type="button" class="btn btn-sm" data-fdb-add-line>+ Add ingredient</button><p class="form-hint">Not in your list? Add it with + New food first.</p><div class="form-foot"><span class="b-status" id="fdb-totals" aria-live="polite">—</span><button class="btn primary" type="submit" id="fdb-recipe-save">Save recipe</button><button class="btn" type="button" data-fdb-cancel>Cancel</button><span class="b-status" id="fdb-recipe-status" role="status"></span></div></form>'
+                    );
+                }
+                function foodDbBlock() {
+                    if (!loomEnabled) return "";
+                    return (
+                        '<section class="lm rv fdb" aria-labelledby="h-fdb"><div class="facts-title"><h3 id="h-fdb">Your food database</h3><button type="button" class="btn btn-sm" data-fdb-open="recipe" aria-expanded="' +
+                        (fdbOpen === "recipe") +
+                        '">+ New recipe</button><button type="button" class="btn btn-sm" data-fdb-open="food" aria-expanded="' +
+                        (fdbOpen === "food") +
+                        '">+ New food</button></div><p class="form-hint">Recipes are built from your foods, so their figures are always the sum of their ingredients.</p><p class="b-status" role="status">' +
+                        esc(fdbFlash) +
+                        "</p>" +
+                        (fdbOpen === "food"
+                            ? fdbFoodForm()
+                            : fdbOpen === "recipe"
+                              ? fdbRecipeForm()
+                              : "") +
+                        "</section>"
+                    );
+                }
+                function recipeTotals() {
+                    const lines =
+                        (fdbRecipeDraft && fdbRecipeDraft.lines) || [];
+                    let kcal = 0,
+                        p = 0,
+                        c = 0,
+                        f = 0,
+                        count = 0;
+                    lines.forEach(function (l) {
+                        if (!l.food || !(Number(l.grams) > 0)) return;
+                        const g = Number(l.grams);
+                        kcal += (Number(l.food.kcal || 0) * g) / 100;
+                        p += (Number(l.food.protein_g || 0) * g) / 100;
+                        c += (Number(l.food.carbs_g || 0) * g) / 100;
+                        f += (Number(l.food.fat_g || 0) * g) / 100;
+                        count++;
+                    });
+                    const servings =
+                        Number(fdbRecipeDraft && fdbRecipeDraft.servings) || 2;
+                    const el = $("fdb-totals");
+                    if (el)
+                        el.textContent = count
+                            ? "Whole recipe: " +
+                              Math.round(kcal) +
+                              " kcal · Per serving: " +
+                              Math.round(kcal / servings) +
+                              " kcal · P " +
+                              (p / servings).toFixed(1) +
+                              " g · C " +
+                              (c / servings).toFixed(1) +
+                              " g · F " +
+                              (f / servings).toFixed(1) +
+                              " g"
+                            : "—";
                 }
                 function recipeChips() {
                     if (!recipesLoaded) return "";
@@ -15192,6 +15774,72 @@
                     const un = t.closest("[data-undo]");
                     if (un) return undoMeal(un.dataset.undo);
                     if (t.closest("[data-lm-open]")) return openLogMeal();
+                    const fdbButton = t.closest("[data-fdb-open]");
+                    if (fdbButton) {
+                        fdbOpen = fdbButton.dataset.fdbOpen;
+                        fdbFlash = "";
+                        fdbFoodDraft = {};
+                        fdbRecipeDraft = {
+                            title: "",
+                            servings: 2,
+                            serving_note: "",
+                            lines: [{ query: "", food: null }],
+                        };
+                        contentDirty.meals = true;
+                        paint();
+                        return;
+                    }
+                    if (t.closest("[data-fdb-cancel]")) {
+                        fdbOpen = "";
+                        contentDirty.meals = true;
+                        paint();
+                        return;
+                    }
+                    if (t.closest("[data-fdb-add-line]")) {
+                        fdbRecipeDraft.lines.push({ query: "", food: null });
+                        contentDirty.meals = true;
+                        paint();
+                        return;
+                    }
+                    const foodResult = t.closest("[data-food-result]");
+                    if (foodResult) {
+                        const i = Number(foodResult.dataset.foodResult);
+                        fdbRecipeDraft.lines[i].food =
+                            window.fdbFoods[
+                                Number(foodResult.dataset.foodIndex)
+                            ];
+                        contentDirty.meals = true;
+                        paint();
+                        recipeTotals();
+                        return;
+                    }
+                    const lineRemove = t.closest("[data-fdb-remove-line]");
+                    if (lineRemove) {
+                        fdbRecipeDraft.lines.splice(
+                            Number(lineRemove.dataset.fdbRemoveLine),
+                            1,
+                        );
+                        if (!fdbRecipeDraft.lines.length)
+                            fdbRecipeDraft.lines.push({
+                                query: "",
+                                food: null,
+                            });
+                        contentDirty.meals = true;
+                        paint();
+                        return;
+                    }
+                    const lineChange = t.closest("[data-fdb-change]");
+                    if (lineChange) {
+                        fdbRecipeDraft.lines[
+                            Number(lineChange.dataset.fdbChange)
+                        ].food = null;
+                        fdbRecipeDraft.lines[
+                            Number(lineChange.dataset.fdbChange)
+                        ].query = "";
+                        contentDirty.meals = true;
+                        paint();
+                        return;
+                    }
                     if (t.closest("#me-delete")) return deleteMealFromEdit();
                     if (t.closest("#me-recipe")) return saveMealAsRecipe();
                     if (t.closest("#lm-cancel")) {
@@ -15207,6 +15855,91 @@
                     }
                 });
                 $("meals-body").addEventListener("input", function (ev) {
+                    if (ev.target.closest("#fdb-food-form")) {
+                        fdbFoodDraft = {};
+                        ev.target.form
+                            .querySelectorAll("input")
+                            .forEach(function (i) {
+                                fdbFoodDraft[
+                                    i.name || i.id.replace("fdb-", "")
+                                ] = i.value;
+                            });
+                        return;
+                    }
+                    if (ev.target.closest("#fdb-recipe-form")) {
+                        if (ev.target.id === "fdb-title")
+                            fdbRecipeDraft.title = ev.target.value;
+                        if (ev.target.id === "fdb-serving-note")
+                            fdbRecipeDraft.serving_note = ev.target.value;
+                        if (ev.target.id === "fdb-servings")
+                            fdbRecipeDraft.servings = ev.target.value;
+                        const picker = ev.target.closest("[data-picker]");
+                        if (picker) {
+                            const i = Number(picker.dataset.picker),
+                                q = picker.value,
+                                seq = ++fdbSearchSeq;
+                            fdbRecipeDraft.lines[i].query = q;
+                            clearTimeout(fdbSearchTimer);
+                            fdbSearchTimer = setTimeout(function () {
+                                fetch(
+                                    "/api/dashboard/loom/foods?q=" +
+                                        encodeURIComponent(q),
+                                    authHeader(),
+                                )
+                                    .then((r) => (r.ok ? r.json() : null))
+                                    .then(function (b) {
+                                        if (seq !== fdbSearchSeq || !b) return;
+                                        window.fdbFoods = b.foods || [];
+                                        const target = document.querySelector(
+                                            '[data-results="' + i + '"]',
+                                        );
+                                        if (target)
+                                            target.innerHTML = window.fdbFoods
+                                                .slice(0, 8)
+                                                .map(function (food, n) {
+                                                    return (
+                                                        '<button type="button" class="btn-edit" role="option" data-food-result="' +
+                                                        i +
+                                                        '" data-food-index="' +
+                                                        n +
+                                                        '">' +
+                                                        esc(food.name) +
+                                                        (food.store
+                                                            ? " · " +
+                                                              esc(food.store)
+                                                            : "") +
+                                                        "</button>"
+                                                    );
+                                                })
+                                                .join("");
+                                    });
+                            }, 200);
+                        }
+                        const grams = ev.target.closest("[data-grams]");
+                        if (grams) {
+                            fdbRecipeDraft.lines[
+                                Number(grams.dataset.grams)
+                            ].grams = grams.value;
+                            const line = grams.closest(".fdb-line"),
+                                food =
+                                    fdbRecipeDraft.lines[
+                                        Number(grams.dataset.grams)
+                                    ].food;
+                            const kcal =
+                                line && line.querySelector(".fdb-line-kcal");
+                            if (kcal)
+                                kcal.textContent =
+                                    food && Number(grams.value) > 0
+                                        ? Math.round(
+                                              (Number(food.kcal || 0) *
+                                                  Number(grams.value)) /
+                                                  100,
+                                          ) + " kcal"
+                                        : "— kcal";
+                        }
+                        recipeTotals();
+                        return;
+                    }
                     if (!ev.target.closest("#lm-form")) return;
                     const touched =
                         (lmDraft && lmDraft.atTouched) ||
@@ -15223,6 +15956,85 @@
                         // You changed a number: it is yours now.
                         lmAuto = null;
                         paintHint();
+                    }
+                });
+                $("meals-body").addEventListener("change", function (ev) {
+                    if (ev.target.id === "fdb-default_unit") {
+                        $("fdb-piece-wrap").hidden =
+                            ev.target.value !== "piece";
+                        $("fdb-density-wrap").hidden = ev.target.value !== "ml";
+                    }
+                    if (ev.target.closest("#fdb-food-form")) {
+                        fdbFoodDraft = {};
+                        ev.target.form
+                            .querySelectorAll("input,select")
+                            .forEach(function (el) {
+                                fdbFoodDraft[
+                                    el.name || el.id.replace("fdb-", "")
+                                ] = el.value;
+                            });
+                    }
+                });
+                $("meals-body").addEventListener("keydown", function (ev) {
+                    const picker =
+                        ev.target.closest && ev.target.closest("[data-picker]");
+                    if (!picker) {
+                        const option =
+                            ev.target.closest &&
+                            ev.target.closest("[data-food-result]");
+                        if (!option) return;
+                        const options = Array.from(
+                                option.parentNode.querySelectorAll(
+                                    "[data-food-result]",
+                                ),
+                            ),
+                            at = options.indexOf(option);
+                        if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+                            ev.preventDefault();
+                            const next =
+                                options[
+                                    (at +
+                                        (ev.key === "ArrowDown"
+                                            ? 1
+                                            : options.length - 1)) %
+                                        options.length
+                                ];
+                            if (next) next.focus();
+                        }
+                        if (ev.key === "Escape") {
+                            const input = option
+                                .closest(".field")
+                                .querySelector("[data-picker]");
+                            if (input) input.focus();
+                            option.parentNode.innerHTML = "";
+                        }
+                        return;
+                    }
+                    if (ev.key === "Escape") {
+                        const r =
+                            picker.parentNode.querySelector(".fdb-results");
+                        if (r) r.innerHTML = "";
+                        return;
+                    }
+                    if (ev.key === "Enter") {
+                        const option =
+                            picker.parentNode.querySelector(
+                                "[data-food-result]",
+                            );
+                        if (option) {
+                            ev.preventDefault();
+                            option.click();
+                        }
+                    }
+                    if (ev.key === "ArrowDown") {
+                        const option =
+                            picker.parentNode.querySelector(
+                                "[data-food-result]",
+                            );
+                        if (option) {
+                            ev.preventDefault();
+                            option.focus();
+                        }
                     }
                 });
                 $("meals-body").addEventListener("change", function (ev) {
@@ -15320,6 +16132,24 @@
                         paint();
                         return;
                     }
+                    if (ev.key === "Escape" && childEdit) {
+                        childEdit = null;
+                        contentDirty.meals = true;
+                        paint();
+                        return;
+                    }
+                    if (
+                        ev.key === "Enter" &&
+                        ev.target.matches &&
+                        ev.target.matches("[data-child-amount]")
+                    ) {
+                        ev.preventDefault();
+                        const save = ev.target
+                            .closest(".item-quantity")
+                            .querySelector("[data-save-child]");
+                        if (save) save.click();
+                        return;
+                    }
                     if (
                         ev.key === "Enter" &&
                         ev.target.matches &&
@@ -15342,6 +16172,110 @@
                     }
                 });
                 $("meals-body").addEventListener("submit", function (ev) {
+                    if (ev.target.id === "fdb-food-form") {
+                        ev.preventDefault();
+                        const d = {};
+                        ev.target
+                            .querySelectorAll("input")
+                            .forEach(function (i) {
+                                if (i.value.trim() !== "")
+                                    d[i.name || i.id.replace("fdb-", "")] =
+                                        i.type === "number"
+                                            ? Number(i.value)
+                                            : i.value.trim();
+                            });
+                        d.store = $("fdb-store").value.trim();
+                        d.default_unit = $("fdb-default_unit").value;
+                        d.source = $("fdb-source").value;
+                        [
+                            "default_amount",
+                            "grams_per_piece",
+                            "ml_to_g",
+                        ].forEach(function (k) {
+                            const el = $("fdb-" + k);
+                            if (el && el.value !== "") d[k] = Number(el.value);
+                        });
+                        const st = $("fdb-food-status");
+                        if (!d.name || d.kcal == null) {
+                            st.textContent = "Name and kcal are required.";
+                            return;
+                        }
+                        writeJson("POST", "/api/dashboard/loom/foods", d)
+                            .then(function (res) {
+                                if (res.status === 201) {
+                                    fdbOpen = "";
+                                    fdbFlash =
+                                        "Saved " + d.name + " to your foods.";
+                                    contentDirty.meals = true;
+                                    paint();
+                                } else
+                                    st.textContent =
+                                        (res.body &&
+                                            res.body.error_description) ||
+                                        "Could not save.";
+                            })
+                            .catch(function () {
+                                st.textContent = "Could not reach the server.";
+                            });
+                        return;
+                    }
+                    if (ev.target.id === "fdb-recipe-form") {
+                        ev.preventDefault();
+                        const d = fdbRecipeDraft,
+                            lines = d.lines
+                                .filter(function (l) {
+                                    return l.food && Number(l.grams) > 0;
+                                })
+                                .map(function (l) {
+                                    return {
+                                        food_id: l.food.id,
+                                        name: l.food.name,
+                                        grams: Number(l.grams),
+                                    };
+                                }),
+                            button = $("fdb-recipe-save"),
+                            st = $("fdb-recipe-status");
+                        if (!d.title || !lines.length) {
+                            st.textContent =
+                                "Add a name and at least one complete ingredient.";
+                            return;
+                        }
+                        button.disabled = true;
+                        writeJson("POST", "/api/dashboard/loom/recipes", {
+                            title: d.title,
+                            servings: Number(d.servings),
+                            serving_note: d.serving_note || undefined,
+                            lines: lines,
+                        })
+                            .then(function (res) {
+                                button.disabled = false;
+                                if (res.status === 201) {
+                                    fdbOpen = "";
+                                    fdbFlash =
+                                        "Saved " +
+                                        d.title +
+                                        ": " +
+                                        Math.round(
+                                            Number(
+                                                res.body.derived.per_serving
+                                                    .kcal,
+                                            ),
+                                        ) +
+                                        " kcal per serving.";
+                                    contentDirty.meals = true;
+                                    paint();
+                                } else
+                                    st.textContent =
+                                        (res.body &&
+                                            res.body.error_description) ||
+                                        "Could not save.";
+                            })
+                            .catch(function () {
+                                button.disabled = false;
+                                st.textContent = "Could not reach the server.";
+                            });
+                        return;
+                    }
                     if (!ev.target.closest("#lm-form")) return;
                     ev.preventDefault();
                     const v = readLmForm();
@@ -15404,6 +16338,7 @@
                     if (!meals.length) {
                         $("meals-body").innerHTML =
                             logMealBlock("meals") +
+                            foodDbBlock() +
                             '<p class="empty">No meals logged in this range.</p>';
                         return;
                     }
@@ -15640,6 +16575,7 @@
                         .join("");
                     $("meals-body").innerHTML =
                         logMealBlock("meals") +
+                        foodDbBlock() +
                         (mealFlash
                             ? '<p class="lw-flash meal-flash" role="status">' +
                               esc(mealFlash) +
@@ -15746,6 +16682,7 @@
                     ) {
                         recipesAt = now;
                         loadRecipes();
+                        loadLoom();
                     }
                     if (active === "body") loadMetabolism();
                 }
