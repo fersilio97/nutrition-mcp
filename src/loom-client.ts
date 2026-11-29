@@ -70,6 +70,14 @@ export interface LoomApi {
     recipe(slug: string): Promise<LoomRecipe | null>;
     food(id: string): Promise<LoomFood | null>;
     meal(id: string): Promise<LoomMeal | null>;
+    /** The catalog for the recipe builder's picker (ranked when q is given). */
+    foods(q: string): Promise<LoomFood[]>;
+    /** A write (the dashboard's food and recipe forms). Loom's own status and body come back as-is. */
+    send(
+        method: "POST" | "PATCH",
+        path: string,
+        body: unknown,
+    ): Promise<{ status: number; body: Record<string, unknown> | null }>;
 }
 
 export class LoomUnavailableError extends Error {}
@@ -117,6 +125,40 @@ export function loomApi(
         async food(id) {
             const body = await get(`/foods/${encodeURIComponent(id)}`);
             return body ? ((body.food ?? body) as unknown as LoomFood) : null;
+        },
+        async send(method, path, body) {
+            let res: Response;
+            try {
+                res = await fetchImpl(
+                    `${cfg.url}/v1/workspaces/${cfg.workspace}${path}`,
+                    {
+                        method,
+                        headers: {
+                            Authorization: `Bearer ${cfg.token}`,
+                            "Content-Type": "application/json",
+                        },
+                        body: JSON.stringify(body),
+                        signal: AbortSignal.timeout(8000),
+                    },
+                );
+            } catch (e) {
+                throw new LoomUnavailableError(
+                    `Loom is unreachable (${(e as Error).message}).`,
+                );
+            }
+            return {
+                status: res.status,
+                body: (await res.json().catch(() => null)) as Record<
+                    string,
+                    unknown
+                > | null,
+            };
+        },
+        async foods(q) {
+            const body = await get(
+                `/foods?limit=50${q ? `&q=${encodeURIComponent(q)}` : ""}`,
+            );
+            return (body?.foods as LoomFood[]) ?? [];
         },
         async meal(id) {
             const body = await get(`/meals/${encodeURIComponent(id)}`);

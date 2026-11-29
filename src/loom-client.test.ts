@@ -55,6 +55,8 @@ const fake: LoomApi = {
     search: async () => ({ ambiguous: false, candidates: [] }),
     recipe: async (slug) => (slug === recipe.slug ? recipe : null),
     food: async (id) => (id === yogur.id ? yogur : null),
+    foods: async () => [yogur],
+    send: async () => ({ status: 201, body: {} }),
     // Shaped like loom#4 GET /meals/:id: a usual combination, e.g. lentejas + pan.
     meal: async (id) =>
         id === "m1"
