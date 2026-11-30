@@ -31,7 +31,7 @@ files=$(gh api "repos/$R/pulls/$pr/files" --paginate -q '.[] | "\(.status)\t\(.f
 names=$(cut -f2 <<<"$files")
 
 # 1. Never: workflow files and secrets.
-deny=$(grep -E "${HARD_DENY:-^\.github/workflows/|(^|/)\.env}" <<<"$names" || true)
+deny=$(grep -E "${HARD_DENY:-^\.github/|(^|/)\.env$|(^|/)\.env\.(local|prod|production|dev|development|staging|test)$}" <<<"$names" || true)
 [ -z "$deny" ] || say deny "Touches paths the loop never merges:"$'\n'"$(sed 's/^/- `/; s/$/`/' <<<"$deny")"
 
 # 2. Tests may not be removed (a PR must not weaken the checks that judge it).
