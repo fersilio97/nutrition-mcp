@@ -1,0 +1,80 @@
+# Autonomous development loop (see AUTONOMY.md).
+#
+# - Labelling an issue `ready` makes Claude implement it on a new branch and
+#   reply with a link to a prefilled PR (the action never opens or merges PRs).
+# - Commenting `@claude …` on an issue or PR makes Claude answer or push more
+#   commits — that is the feedback channel from GitHub mobile.
+#
+# Only the repository owner can trigger it: this repo is public, and every run
+# spends the owner's Claude subscription (CLAUDE_CODE_OAUTH_TOKEN, created with
+# `claude setup-token`, valid one year).
+
+name: Claude
+
+on:
+    issues:
+        types: [labeled]
+    issue_comment:
+        types: [created]
+    pull_request_review_comment:
+        types: [created]
+    pull_request_review:
+        types: [submitted]
+
+concurrency:
+    group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
+    cancel-in-progress: false
+
+jobs:
+    claude:
+        if: |
+            github.event.sender.login == github.repository_owner && (
+              (github.event_name == 'issues' && github.event.label.name == 'ready') ||
+              (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+              (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+              (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude'))
+            )
+        runs-on: ubuntu-latest
+        timeout-minutes: 45
+        permissions:
+            contents: write
+            pull-requests: write
+            issues: write
+            id-token: write
+            actions: read # lets Claude read CI results on PRs
+        env:
+            GH_TOKEN: ${{ github.token }}
+            ISSUE: ${{ github.event.issue.number }}
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 1
+
+            - name: Set up Bun
+              uses: oven-sh/setup-bun@v2
+
+            - name: Install dependencies
+              run: bun install --frozen-lockfile
+
+            - name: Mark issue in progress
+              if: github.event_name == 'issues'
+              run: gh issue edit "$ISSUE" --add-label in-progress
+
+            - name: Run Claude Code
+              uses: anthropics/claude-code-action@v1
+              with:
+                  claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  label_trigger: ready
+                  claude_args: |
+                      --max-turns 80
+                      --allowedTools "Bash(bun install),Bash(bun test:*),Bash(bun run verify),Bash(bun run format),Bash(bun run format:check),Bash(bun run typecheck),Bash(bun run gen:all),Bash(bun run gen:pages)"
+                      --append-system-prompt "Before changing anything, read AUTONOMY.md and follow it exactly. Run `bun run verify` before you finish and report its result. If the task needs a decision AUTONOMY.md reserves for the human, stop and ask in your comment instead of guessing."
+
+            - name: Mark issue ready for review
+              if: github.event_name == 'issues' && success()
+              run: gh issue edit "$ISSUE" --remove-label ready --remove-label in-progress --add-label needs-review
+
+            - name: Mark issue blocked
+              if: github.event_name == 'issues' && failure()
+              run: gh issue edit "$ISSUE" --remove-label in-progress --add-label blocked
