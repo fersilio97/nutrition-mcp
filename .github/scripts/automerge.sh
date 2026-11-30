@@ -44,7 +44,14 @@ if [ -n "$blocked" ]; then
   exit 0
 fi
 
-gh pr merge "$pr" --repo "$R" --merge --delete-branch
+# claude.yml and automerge.yml can both reach this point for the same PR (the
+# PR's own CI also finishes); whichever loses the race sees it already merged.
+if ! gh pr merge "$pr" --repo "$R" --merge --delete-branch; then
+  sleep 10
+  [ "$(gh pr view "$pr" --repo "$R" --json state -q .state)" = "MERGED" ] \
+    || { echo "::error::merge of #$pr failed"; exit 1; }
+  echo "#$pr was merged by another run"
+fi
 echo "Merged #$pr"
 
 # GitHub skips closing keywords (`Closes #N`) when the PR was both opened and
