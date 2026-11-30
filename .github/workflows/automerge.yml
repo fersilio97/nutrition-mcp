@@ -1,11 +1,15 @@
-# Level L2 of AUTONOMY.md, for commits that reach an autonomous PR after it
-# was opened (for example an `@claude` follow-up pushed with the Claude App
-# token, which does fire CI). The first merge after Claude opens a PR is done
-# by claude.yml itself, since runs started by GITHUB_TOKEN never chain here.
+# The single merge point of the autonomous loop. Runs when CI passes on a
+# claude/* PR (PRs are opened with the owner's PAT, so CI runs on them).
 #
-# The eligibility rules live in .github/scripts/automerge.sh, read from `main`
-# (workflow_run always runs the default branch's copy). Merging to main
-# deploys nothing here; deploying stays a separate step (deploy-asus).
+#   gate    deterministic rules (.github/scripts/gate.sh, main's copy):
+#           never workflows/secrets · never remove tests · migrations additive
+#           only · sensitive paths need review · otherwise merge
+#   review  an independent Claude (fresh context, read-only, no tokens) does a
+#           code + security review of sensitive PRs and returns a verdict:
+#           approve | changes | business
+#   act     merge; or send the findings back to the implementer as an
+#           `@claude` comment (max 2 rounds); or, ONLY for business questions,
+#           label `👤 needs-you`. Technical decisions never go to the owner.
 
 name: Auto-merge Claude PRs
 
@@ -14,28 +18,24 @@ on:
         workflows: [CI]
         types: [completed]
 
-permissions:
-    contents: write
-    pull-requests: write
-    issues: write
-
 jobs:
-    merge:
+    gate:
         if: >-
             vars.AUTONOMY_PAUSED != 'true' &&
             github.event.workflow_run.conclusion == 'success' &&
             github.event.workflow_run.event == 'pull_request' &&
             startsWith(github.event.workflow_run.head_branch, 'claude/')
         runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
-        env:
-            # The owner's PAT, so the merge push triggers CI on the default
-            # branch (the deployer waits for it).
-            GH_TOKEN: ${{ secrets.LOOP_PAT || github.token }}
-            HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-            BRANCH: ${{ github.event.workflow_run.head_branch }}
-            SHA: ${{ github.event.workflow_run.head_sha }}
+        timeout-minutes: 5
+        permissions:
+            contents: read
+            pull-requests: read
+        outputs:
+            pr: ${{ steps.find.outputs.pr }}
+            action: ${{ steps.gate.outputs.action }}
+            reason: ${{ steps.gate.outputs.reason }}
         steps:
-            - name: Checkout default branch (trusted merge script)
+            - name: Checkout default branch (trusted rules)
               uses: actions/checkout@v5
               with:
                   fetch-depth: 1
@@ -45,11 +45,109 @@ jobs:
               id: cfg
               run: bash .github/scripts/config.sh
 
-            - name: Merge if eligible
+            - name: Find PR
+              id: find
               env:
+                  GH_TOKEN: ${{ github.token }}
+                  BRANCH: ${{ github.event.workflow_run.head_branch }}
+              run: echo "pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number -q '.[0].number')" >> "$GITHUB_OUTPUT"
+
+            - name: Gate
+              id: gate
+              if: steps.find.outputs.pr != ''
+              env:
+                  GH_TOKEN: ${{ github.token }}
                   PROTECTED: ${{ steps.cfg.outputs.protected }}
+                  HARD_DENY: ${{ steps.cfg.outputs.hard_deny }}
+                  MIGRATIONS: ${{ steps.cfg.outputs.migrations }}
+              run: bash .github/scripts/gate.sh "${{ steps.find.outputs.pr }}" "${{ github.event.workflow_run.head_sha }}"
+
+    # Independent reviewer. Reads the PR's code but holds no write token and
+    # has no shell: it can only read files and return a verdict.
+    review:
+        needs: gate
+        if: needs.gate.outputs.action == 'review'
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
+        timeout-minutes: 30
+        permissions:
+            contents: read
+            pull-requests: read
+            id-token: write
+        outputs:
+            verdict: ${{ steps.review.outputs.structured_output }}
+        steps:
+            - name: Checkout PR head
+              uses: actions/checkout@v5
+              with:
+                  ref: ${{ github.event.workflow_run.head_sha }}
+                  fetch-depth: 1
+                  persist-credentials: false
+
+            - name: Prepare review material
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  PR: ${{ needs.gate.outputs.pr }}
               run: |
-                  set -euo pipefail
-                  pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number -q '.[0].number')
-                  [ -n "$pr" ] || { echo "No open PR for $BRANCH"; exit 0; }
-                  bash .github/scripts/automerge.sh "$pr" "$SHA"
+                  mkdir -p .review
+                  gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" > .review/pr.diff
+                  gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body -q '"# \(.title)\n\n\(.body)"' > .review/pr.md
+                  issue=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json closingIssuesReferences -q '.closingIssuesReferences[0].number // empty')
+                  [ -z "$issue" ] || gh issue view "$issue" --repo "$GITHUB_REPOSITORY" --json title,body -q '"# Issue: \(.title)\n\n\(.body)"' > .review/issue.md
+                  gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json comments -q '.comments[] | select(.body | contains("ai-review:")) | .body' > .review/previous-reviews.md || true
+                  wc -l .review/*
+
+            - name: Review
+              id: review
+              uses: anthropics/claude-code-action@v1
+              with:
+                  claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  prompt: |
+                      You are the independent reviewer for PR #${{ needs.gate.outputs.pr }} in ${{ github.repository }}. You did not write it. The owner does NOT review technical changes: your verdict decides whether this merges and, where the repo deploys automatically, goes live. Do not change any file; only return the structured result.
+
+                      Material: .review/pr.diff (the change), .review/pr.md and .review/issue.md (what was asked), .review/previous-reviews.md (earlier rounds), plus the whole repository at the PR head. Read AUTONOMY.md and CLAUDE.md (or AGENTS.md/README.md) for the project's rules.
+
+                      Why it is here: ${{ needs.gate.outputs.reason }}
+
+                      Review as a senior engineer and a security reviewer:
+                      1. Correctness: does it do what the issue asks, without breaking existing behaviour? Read the surrounding code, not just the diff.
+                      2. Data safety: migrations additive and backwards compatible with the code currently running (old code must keep working after the migration is applied and before the new code deploys); no data loss; RLS/permissions not widened by accident.
+                      3. Security: authn/authz, injection (SQL, shell, HTML), secrets or tokens in code or logs, SSRF, unsafe deserialization, newly exposed endpoints or data.
+                      4. Tests: are the new paths tested? Do the tests actually assert the behaviour?
+                      5. Scope: no unrelated changes.
+
+                      Verdict:
+                      - "approve": safe to merge and deploy as is. Minor style nits are not a reason to block.
+                      - "changes": concrete problems the implementer must fix. List each with file, what is wrong, and the fix. Only real issues.
+                      - "business": ONLY when the change needs a product or business decision the issue does not settle: pricing or charging, what users see or are told (copy, legal text), what personal data is collected or shared with third parties, brand or naming, removing a user-facing feature. Never use it for technical choices (schema design, libraries, performance trade-offs, risk): those are yours to decide. Put the question in plain, non-technical words with the options.
+                  claude_args: |
+                      --max-turns 40
+                      --allowedTools "Read,Grep,Glob"
+                      --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["approve","changes","business"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"severity":{"type":"string","enum":["high","medium","low"]},"file":{"type":"string"},"problem":{"type":"string"},"fix":{"type":"string"}},"required":["severity","file","problem","fix"]}},"business_question":{"type":"string"}},"required":["verdict","summary","findings"]}'
+
+    act:
+        needs: [gate, review]
+        if: always() && needs.gate.result == 'success' && needs.gate.outputs.action != 'skip' && needs.gate.outputs.action != ''
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
+        timeout-minutes: 10
+        permissions:
+            contents: read
+        env:
+            # The owner's PAT: the merge push triggers CI (and the deployer);
+            # an `@claude` comment made with it re-triggers the implementer.
+            GH_TOKEN: ${{ secrets.LOOP_PAT || github.token }}
+            HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+            PR: ${{ needs.gate.outputs.pr }}
+            ACTION: ${{ needs.gate.outputs.action }}
+            REASON: ${{ needs.gate.outputs.reason }}
+            VERDICT: ${{ needs.review.outputs.verdict }}
+            REVIEW_RESULT: ${{ needs.review.result }}
+            SHA: ${{ github.event.workflow_run.head_sha }}
+        steps:
+            - name: Checkout default branch (scripts)
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 1
+                  persist-credentials: false
+
+            - name: Act on the decision
+              run: bash .github/scripts/act.sh

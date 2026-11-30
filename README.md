@@ -208,10 +208,10 @@ For in-chat widget development (`public/widgets/`), `bun run harness` starts a l
 Claude can work on this repo unattended; the rules are in [AUTONOMY.md](AUTONOMY.md).
 
 - **Open an issue:** triage reads it, adds acceptance criteria if missing, and either starts it (`ready`) or labels it **`👤 needs-you`** with a comment saying what it needs from you.
-- **`👤 needs-you`:** the only label that means you have to act, on issues (a decision) and PRs (a protected path, see [AUTONOMY.md](AUTONOMY.md)). Answer, then swap it for `ready` (issue) or merge (PR).
+- **`👤 needs-you`:** the only label that means you have to act, and only for **business** decisions (pricing, what users see, personal data, naming). Technical decisions are made by the loop. Answer on the issue or PR, then swap it for `ready` or merge.
 - **Start something yourself:** label an issue `ready` (triage is skipped).
 - **Give feedback:** comment `@claude …` on an issue or PR.
-- **Auto-merge:** an `autonomous` PR merges once `bun run verify` (the same checks as CI) passes on its commit. Later commits (e.g. after an `@claude` comment) merge once CI is green.
+- **Auto-merge:** an `autonomous` PR merges once CI passes. Sensitive changes (migrations, auth, dependencies) first get an independent AI code + security review, which approves, sends fixes back to the implementer, or asks you a business question. Migrations must be additive and are applied to production automatically on merge.
 - **Stop a merge:** add the `hold` label. **Stop everything:** set the repo variable `AUTONOMY_PAUSED` to `true`.
 - **`blocked`:** Claude could not finish (for example `bun run verify` kept failing); read its comment on the issue.
 - **Self-improvement:** a nightly scout files grounded bug/performance/test/cleanup/improvement issues (`source:scout`); a weekly strategist files `proposal` issues on data model, commercialization, integration, deploy and product; a weekly retro proposes changes to the loop's own rules (`retro`). Proposals always wait for you.

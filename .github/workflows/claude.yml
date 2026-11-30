@@ -2,12 +2,11 @@
 # repo; per-repo settings live in .github/autonomy.env.
 #
 # - An issue labelled `ready` (by triage.yml or by the owner): Claude implements
-#   it on a branch, this workflow opens the PR, verifies it and merges it.
-# - `@claude …` on an issue or PR: Claude answers or pushes more commits.
-#
-# Jobs are split by privilege. `implement` runs Claude; `verify` runs the PR's
-# code with a read-only token and no stored git credentials, using commands read
-# from main's config; only `merge` holds write access, with rules from main.
+#   it on a branch and this workflow opens the PR. The PR's own CI runs the
+#   verify command; automerge.yml then gates it (deterministic rules + an
+#   independent AI review for sensitive changes) and merges it.
+# - `@claude …` on an issue or PR: Claude answers or pushes more commits (the
+#   reviewer uses this to send findings back).
 #
 # Triggers only for the repository owner (the owner's PAT counts too): every
 # run spends the owner's Claude subscription.
@@ -53,7 +52,6 @@ jobs:
             ISSUE: ${{ github.event.issue.number }}
         outputs:
             pr: ${{ steps.pr.outputs.number }}
-            held_pr: ${{ steps.pr.outputs.held }}
             claude_outcome: ${{ steps.claude.outcome }}
             branch: ${{ steps.claude.outputs.branch_name }}
             setup_bun: ${{ steps.cfg.outputs.setup_bun }}
@@ -103,7 +101,7 @@ jobs:
                   claude_args: |
                       --max-turns 80
                       --allowedTools "${{ steps.cfg.outputs.allowed_tools }}"
-                      --append-system-prompt "Before changing anything, read AUTONOMY.md and follow it exactly. Run `${{ steps.cfg.outputs.verify_cmd }}` before you finish and report its result. If the task needs a decision AUTONOMY.md reserves for the human, stop and ask in your comment instead of guessing."
+                      --append-system-prompt "Before changing anything, read AUTONOMY.md and follow it exactly. Run `${{ steps.cfg.outputs.verify_cmd }}` before you finish and report its result. Make every technical decision yourself and state it in your reply; stop and ask only for a business decision as AUTONOMY.md → Triage defines it. When a comment carries review findings (ai-review), fix each one or explain precisely why it is wrong."
 
             # The owner's PAT when present: its events trigger CI and other
             # workflows, and closing keywords apply. GITHUB_TOKEN works too, but
@@ -134,94 +132,22 @@ jobs:
                     exit 0
                   fi
                   if [ "$CLAUDE_OUTCOME" != "success" ]; then
-                    # The run errored after pushing: keep the work, but no
-                    # verify/merge; the owner (or `@claude continue`) decides.
+                    # The run errored after pushing: keep the work, and make the
+                    # independent reviewer judge whether it is complete.
                     url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$base" --head "$BRANCH" \
-                      --title "$TITLE" --label "👤 needs-you" \
-                      --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop, but the Claude run ended with an error after pushing, so this PR is **not** auto-merged. Check it is complete (or comment \`@claude continue\`), then merge.")
-                    echo "held=${url##*/}" >> "$GITHUB_OUTPUT"
+                      --title "$TITLE" --label autonomous --label review-required \
+                      --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop. The Claude run ended with an error after pushing, so an independent review decides whether this is complete before it merges.")
+                    echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
                     exit 0
                   fi
                   url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$base" --head "$BRANCH" \
                     --title "$TITLE" --label autonomous \
-                    --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop. Auto-merges once \`$VERIFY_CMD\` passes on it, unless it touches a protected path (see AUTONOMY.md) or carries the \`hold\` label.")
+                    --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop. Merges once CI (\`$VERIFY_CMD\`) passes; sensitive changes first get an independent AI code + security review (see AUTONOMY.md). The \`hold\` label stops it.")
                   echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
-
-    # Runs the PR's code, so it gets a read-only token and does not keep it in
-    # .git/config: nothing it runs can push or merge. Its commands come from
-    # main's config (via `implement`), not from the branch under test.
-    verify:
-        needs: implement
-        if: needs.implement.outputs.pr != ''
-        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
-        timeout-minutes: 20
-        permissions:
-            contents: read
-        outputs:
-            sha: ${{ steps.sha.outputs.sha }}
-        steps:
-            - name: Checkout PR branch
-              uses: actions/checkout@v5
-              with:
-                  ref: ${{ needs.implement.outputs.branch }}
-                  fetch-depth: 1
-                  persist-credentials: false
-
-            - name: Record commit
-              id: sha
-              run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-            - name: Set up Bun
-              if: needs.implement.outputs.setup_bun == 'true'
-              uses: oven-sh/setup-bun@v2
-
-            - name: Set up Python
-              if: needs.implement.outputs.setup_python != ''
-              uses: actions/setup-python@v5
-              with:
-                  python-version: ${{ needs.implement.outputs.setup_python }}
-
-            - name: Verify (same checks as CI)
-              env:
-                  INSTALL_CMD: ${{ needs.implement.outputs.install_cmd }}
-                  VERIFY_CMD: ${{ needs.implement.outputs.verify_cmd }}
-              run: |
-                  bash -c "$INSTALL_CMD"
-                  bash -c "$VERIFY_CMD"
-
-    merge:
-        needs: [implement, verify]
-        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
-        timeout-minutes: 5
-        permissions:
-            contents: write
-            pull-requests: write
-            issues: write
-        env:
-            # The owner's PAT: a merge pushed with it triggers CI on the default
-            # branch, which the pull-based deployer waits for (GITHUB_TOKEN
-            # pushes trigger nothing).
-            GH_TOKEN: ${{ secrets.LOOP_PAT || github.token }}
-            HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-        steps:
-            - name: Checkout default branch (trusted merge rules)
-              uses: actions/checkout@v5
-              with:
-                  fetch-depth: 1
-                  persist-credentials: false
-
-            - name: Load config
-              id: cfg
-              run: bash .github/scripts/config.sh
-
-            - name: Merge if eligible
-              env:
-                  PROTECTED: ${{ steps.cfg.outputs.protected }}
-              run: bash .github/scripts/automerge.sh "${{ needs.implement.outputs.pr }}" "${{ needs.verify.outputs.sha }}"
 
     # Issue bookkeeping for `ready` runs, whatever happened above.
     report:
-        needs: [implement, verify, merge]
+        needs: [implement]
         if: always() && github.event_name == 'issues' && needs.implement.result != 'skipped'
         runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         timeout-minutes: 5
@@ -235,7 +161,6 @@ jobs:
             TITLE: ${{ github.event.issue.title }}
             FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
             PR: ${{ needs.implement.outputs.pr }}
-            HELD_PR: ${{ needs.implement.outputs.held_pr }}
             CLAUDE_OUTCOME: ${{ needs.implement.outputs.claude_outcome }}
         steps:
             - name: Checkout default branch (scripts)
@@ -248,17 +173,14 @@ jobs:
               run: |
                   R="$GITHUB_REPOSITORY"
                   link="https://github.com/$R/issues/$ISSUE"
-                  if [ -n "$HELD_PR" ]; then
-                    # Claude errored after pushing: the PR exists but is held.
-                    gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress --add-label "👤 needs-you"
-                    bash .github/scripts/notify-hub.sh "#$ISSUE: review held PR #$HELD_PR" "The Claude run errored after pushing; the PR is not auto-merged." "https://github.com/$R/pull/$HELD_PR"
+                  if [ -n "$PR" ]; then
+                    # A PR exists: CI and automerge.yml take it from here.
+                    gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress
                   elif [ "$FAILED" = "true" ] || [ "$CLAUDE_OUTCOME" = "failure" ]; then
                     gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress --add-label blocked
-                  elif [ -z "$PR" ]; then
-                    # Claude finished without code: per AUTONOMY.md that means it
-                    # stopped to ask the owner something (see its comment).
-                    gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress --add-label "👤 needs-you"
-                    bash .github/scripts/notify-hub.sh "#$ISSUE needs you: $TITLE" "Claude stopped to ask something; see its comment." "$link"
                   else
-                    gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress
+                    # Claude finished without code: per AUTONOMY.md it only stops
+                    # for a business decision (see its comment).
+                    gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress --add-label "👤 needs-you"
+                    bash .github/scripts/notify-hub.sh "#$ISSUE needs a decision: $TITLE" "See Claude's comment on the issue." "$link"
                   fi

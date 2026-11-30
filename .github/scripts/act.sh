@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Carry out the gate/review decision for an autonomous PR (automerge.yml).
+# Env: GH_TOKEN (owner's PAT), PR, ACTION, REASON, VERDICT (review JSON),
+#      REVIEW_RESULT, SHA, HUB_AGENT_TOKEN (optional).
+# Technical problems go back to the implementer as `@claude` comments (at most
+# MAX_ROUNDS); only business questions are put to the owner.
+set -euo pipefail
+R="$GITHUB_REPOSITORY"
+here="$(cd "$(dirname "$0")" && pwd)"
+MAX_ROUNDS="${MAX_ROUNDS:-2}"
+link="https://github.com/$R/pull/$PR"
+title=$(gh pr view "$PR" --repo "$R" --json title -q .title)
+issue=$(gh pr view "$PR" --repo "$R" --json closingIssuesReferences -q '.closingIssuesReferences[0].number // empty')
+
+rounds=$(gh pr view "$PR" --repo "$R" --json comments -q '[.comments[] | select(.body | contains("<!-- ai-review:changes"))] | length')
+
+feedback() { # $1 = markdown with the problems
+  if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
+    gh pr edit "$PR" --repo "$R" --add-label hold
+    gh pr comment "$PR" --repo "$R" --body "<!-- ai-review:gave-up -->"$'\n'"Stopped after $MAX_ROUNDS review rounds without converging. Last problems:"$'\n\n'"$1"
+    [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label blocked
+    bash "$here/notify-hub.sh" "PR #$PR stuck after $MAX_ROUNDS review rounds" "$title — the loop could not converge; it is on hold." "$link"
+    exit 0
+  fi
+  gh pr comment "$PR" --repo "$R" --body "@claude <!-- ai-review:changes round $((rounds + 1)) -->"$'\n'"Independent review, round $((rounds + 1)) of $MAX_ROUNDS. Fix these on this branch, run the verify command, and push:"$'\n\n'"$1"
+}
+
+case "$ACTION" in
+  merge)
+    bash "$here/merge-pr.sh" "$PR" ;;
+
+  rewrite)
+    feedback "$REASON" ;;
+
+  deny)
+    gh pr edit "$PR" --repo "$R" --add-label hold
+    gh pr comment "$PR" --repo "$R" --body "The loop never merges these paths; left on hold."$'\n\n'"$REASON"
+    [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label blocked ;;
+
+  review)
+    v=$(jq -r '.verdict // empty' <<<"${VERDICT:-}" 2>/dev/null || true)
+    summary=$(jq -r '.summary // ""' <<<"${VERDICT:-}" 2>/dev/null || true)
+    findings=$(jq -r '(.findings // [])[] | "- **\(.severity)** `\(.file)`: \(.problem)\n  Fix: \(.fix)"' <<<"${VERDICT:-}" 2>/dev/null || true)
+    case "$v" in
+      approve)
+        gh pr comment "$PR" --repo "$R" --body "<!-- ai-review:approved ${SHA} -->"$'\n'"**Independent review: approved.** $summary"$'\n\n'"${findings:-No findings.}"
+        bash "$here/merge-pr.sh" "$PR" ;;
+      changes)
+        feedback "$summary"$'\n\n'"$findings" ;;
+      business)
+        q=$(jq -r '.business_question // ""' <<<"$VERDICT")
+        gh pr edit "$PR" --repo "$R" --add-label "👤 needs-you"
+        gh pr comment "$PR" --repo "$R" --body "<!-- ai-review:business -->"$'\n'"**Business decision needed** (technically the change is reviewed; this is your call):"$'\n\n'"$q"$'\n\n'"Reply here with your decision and \`@claude\`, or merge as is."
+        bash "$here/notify-hub.sh" "Decision needed: $title" "$q" "$link" ;;
+      *)
+        # Review run failed (API error, timeout): try again on the next CI run.
+        gh pr comment "$PR" --repo "$R" --body "<!-- ai-review:error -->"$'\n'"The independent review did not complete ($REVIEW_RESULT). Comment \`@claude re-run checks\` or push to retry." ;;
+    esac ;;
+esac
