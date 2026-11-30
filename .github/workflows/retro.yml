@@ -16,7 +16,12 @@ on:
 
 jobs:
     retro:
-        if: vars.AUTONOMY_PAUSED != 'true'
+        # Quota guard: proactive runs pause while the owner's Claude weekly usage
+        # (published by the owner's Mac as CLAUDE_WEEK_PCT) is at or above
+        # CLAUDE_WEEK_LIMIT (default 85). Owner-requested work is not gated.
+        if: >-
+            vars.AUTONOMY_PAUSED != 'true' &&
+            (vars.CLAUDE_WEEK_PCT == '' || fromJSON(vars.CLAUDE_WEEK_PCT) < fromJSON(vars.CLAUDE_WEEK_LIMIT || '85'))
         runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         timeout-minutes: 30
         permissions:

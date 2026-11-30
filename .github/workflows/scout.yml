@@ -1,5 +1,5 @@
 # Code scout: Claude reads the codebase looking for one focus area per run
-# (bugs, performance, tests, cleanup, improvements) and returns findings; a
+# (bugs, performance, tests, cleanup, improvements, security) and returns findings; a
 # plain step files them as issues labelled `source:scout` with the owner's
 # PAT, so triage.yml picks each one up (auto → `ready`, or `👤 needs-you`).
 # Identical in every repo; schedule and tools come from .github/autonomy.env
@@ -21,7 +21,7 @@ on:
     workflow_dispatch:
         inputs:
             focus:
-                description: "bugs | performance | tests | cleanup | improvements (empty = rotation)"
+                description: "bugs | performance | tests | cleanup | improvements | security (empty = rotation)"
                 required: false
 
 env:
@@ -31,7 +31,12 @@ env:
 
 jobs:
     scout:
-        if: vars.AUTONOMY_PAUSED != 'true'
+        # Quota guard: proactive runs pause while the owner's Claude weekly usage
+        # (published by the owner's Mac as CLAUDE_WEEK_PCT) is at or above
+        # CLAUDE_WEEK_LIMIT (default 85). Owner-requested work is not gated.
+        if: >-
+            vars.AUTONOMY_PAUSED != 'true' &&
+            (vars.CLAUDE_WEEK_PCT == '' || fromJSON(vars.CLAUDE_WEEK_PCT) < fromJSON(vars.CLAUDE_WEEK_LIMIT || '85'))
         runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         timeout-minutes: 40
         permissions:
@@ -71,8 +76,8 @@ jobs:
                   busy=$(gh issue list --repo "$R" --label in-progress --state open --limit 100 --json number -q length)
                   [ $((ready + busy)) -lt "$MAX_INFLIGHT" ] || stop "$((ready + busy)) issues ready/in progress"
 
-                  areas=(bugs performance tests cleanup improvements)
-                  focus="${FOCUS_IN:-${areas[$(( $(date -u +%j | sed 's/^0*//') % 5 ))]}}"
+                  areas=(bugs performance tests cleanup improvements security)
+                  focus="${FOCUS_IN:-${areas[$(( $(date -u +%j | sed 's/^0*//') % 6 ))]}}"
                   echo "focus=$focus" >> "$GITHUB_OUTPUT"
                   echo "new=$(( MAX_NEW < MAX_OPEN - open ? MAX_NEW : MAX_OPEN - open ))" >> "$GITHUB_OUTPUT"
 
@@ -116,13 +121,14 @@ jobs:
                          - tests: important behaviour with no test; name the cases.
                          - cleanup: dead code, duplication, stale docs or comments that contradict the code.
                          - improvements: a small user-visible improvement with its exact intended behaviour.
+                         - security: authentication and authorization gaps (who can read or change what), injection (SQL, shell, HTML/XSS), secrets or tokens in code, logs or responses, SSRF, unsafe redirects, missing rate limits on login or public endpoints, permissions wider than needed (RLS, scopes, CORS). Only exploitable, evidenced issues; say p0 in the body for anything that exposes user data. Never write exploit steps beyond what a fix needs.
                       4. Quality over quantity: zero findings is a valid answer.
 
                       For each finding: title (short, imperative, English), kind, body (what is wrong or missing and why it matters), evidence (paths, lines, commands and output), acceptance_criteria (Markdown checklist a reviewer can check mechanically, ending with "`${{ steps.cfg.outputs.verify_cmd }}` passes").
                   claude_args: |
                       --max-turns 60
                       --allowedTools "Read,Grep,Glob,${{ steps.cfg.outputs.scout_tools }},Bash(git log:*),Bash(git blame:*)"
-                      --json-schema '{"type":"object","properties":{"findings":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"kind":{"type":"string","enum":["bug","performance","tests","cleanup","improvement"]},"body":{"type":"string"},"evidence":{"type":"string"},"acceptance_criteria":{"type":"string"}},"required":["title","kind","body","evidence","acceptance_criteria"]}}},"required":["findings"]}'
+                      --json-schema '{"type":"object","properties":{"findings":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"kind":{"type":"string","enum":["bug","performance","tests","cleanup","improvement","security"]},"body":{"type":"string"},"evidence":{"type":"string"},"acceptance_criteria":{"type":"string"}},"required":["title","kind","body","evidence","acceptance_criteria"]}}},"required":["findings"]}'
 
             # The owner's PAT: issues it opens fire `issues: opened`, so
             # triage.yml runs on each one.
