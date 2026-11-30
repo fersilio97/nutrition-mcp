@@ -197,6 +197,85 @@ export function loomApi(
     };
 }
 
+/** One planned dish for a day, normalised from a Loom meal-plan slot. */
+export interface LoomPlanEntry {
+    recipe_slug: string;
+    name: string;
+    servings: number;
+    meal_type: "breakfast" | "lunch" | "dinner" | "snack";
+}
+
+export type LoomPlan =
+    { enabled: false } | { enabled: true; entries: LoomPlanEntry[] };
+
+const PLAN_MEALS = new Set(["breakfast", "lunch", "dinner", "snack"]);
+
+/**
+ * The day's meal plan from Loom (`GET /slots?from=&to=`, needs the token's
+ * `meal_plan` scope). `cfg` null means the user isn't on Loom: no fetch.
+ * Planned and changed slots with a recipe are offered; skipped and already
+ * eaten ones are dropped (eaten = logged in Loom), as are slots with no recipe
+ * since nothing could be logged from them. A household with the meal-plan
+ * module off (404 module_off) simply has no plan. Any other failure, or a
+ * payload that isn't `{slots: [...]}`, throws LoomUnavailableError.
+ */
+export async function loomPlanForDay(
+    cfg: LoomConfig | null,
+    date: string,
+    fetchImpl: typeof fetch = fetch,
+): Promise<LoomPlan> {
+    if (!cfg) return { enabled: false };
+    let res: Response;
+    try {
+        res = await fetchImpl(
+            `${cfg.url}/v1/workspaces/${cfg.workspace}/slots?from=${encodeURIComponent(date)}&to=${encodeURIComponent(date)}`,
+            {
+                headers: { Authorization: `Bearer ${cfg.token}` },
+                signal: AbortSignal.timeout(5000),
+            },
+        );
+    } catch (e) {
+        throw new LoomUnavailableError(
+            `Loom is unreachable (${(e as Error).message}).`,
+        );
+    }
+    if (res.status === 404) {
+        const body = (await res.json().catch(() => null)) as {
+            error?: unknown;
+        } | null;
+        if (body?.error === "module_off") return { enabled: true, entries: [] };
+        throw new LoomUnavailableError("Loom answered 404.");
+    }
+    if (!res.ok) throw new LoomUnavailableError(`Loom answered ${res.status}.`);
+    const body = (await res.json().catch(() => null)) as {
+        slots?: unknown;
+    } | null;
+    if (!body || !Array.isArray(body.slots))
+        throw new LoomUnavailableError("Loom sent a malformed meal plan.");
+    const entries: LoomPlanEntry[] = [];
+    for (const raw of body.slots) {
+        if (!raw || typeof raw !== "object") continue;
+        const s = raw as Record<string, unknown>;
+        if (s.status === "skipped" || s.status === "eaten") continue;
+        if (typeof s.recipe_slug !== "string" || !s.recipe_slug) continue;
+        if (typeof s.meal !== "string" || !PLAN_MEALS.has(s.meal)) continue;
+        const servings = Number(s.servings);
+        entries.push({
+            recipe_slug: s.recipe_slug,
+            name:
+                typeof s.title === "string" && s.title
+                    ? s.title
+                    : s.recipe_slug,
+            servings:
+                s.servings != null && Number.isFinite(servings) && servings > 0
+                    ? servings
+                    : 1,
+            meal_type: s.meal as LoomPlanEntry["meal_type"],
+        });
+    }
+    return { enabled: true, entries };
+}
+
 /** One `loom_items` entry from log_meal. */
 export interface LoomItemRef {
     /** A batch cooked recently (id from manage_recipes 'find'): its own figures, not the recipe's. */
