@@ -4,11 +4,18 @@ Read this before working on an issue labelled `ready` or answering an `@claude`
 comment. `CLAUDE.md` still applies in full; this file only adds the rules for
 running without a human watching.
 
-## Level: L1
+## Level: L2
 
-Claude works on a branch and replies with a link to a prefilled pull request.
-The owner opens, reviews and merges every PR. Claude never merges, never
-deploys, and never runs `supabase db push`.
+Claude works on a branch; the workflow opens the PR (label `autonomous`) and
+`.github/workflows/automerge.yml` merges it once CI is green. It does not merge,
+and labels the PR `needs-review` instead, when the diff touches a protected
+path: `supabase/`, `.github/`, `AUTONOMY.md`, `CLAUDE.md`, `package.json`,
+`bun.lock`, `.env*`. The owner can stop any merge with the `hold` label.
+Claude itself never merges, never deploys, and never runs `supabase db push`;
+merging to `main` deploys nothing (deploying is `deploy-asus`).
+
+So keep each change small and inside the issue: a green CI is the only gate
+before it lands on `main`.
 
 Levels, for reference: `L0` plan only (comment, no code) · `L1` branch + PR link,
 human merges · `L2` auto-merge when CI is green and the diff stays inside the
