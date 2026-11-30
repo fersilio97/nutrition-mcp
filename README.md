@@ -195,6 +195,7 @@ bun test                # run the test suite
 bun run format           # format with Prettier (4-space indentation)
 bun run format:check     # verify the tree is prettier-clean
 bun run typecheck        # typecheck src/
+bun run verify           # gen:all + format:check + typecheck + bun test (same as CI)
 ```
 
 CI runs `format:check` and `typecheck` on every PR; `typecheck` is scoped to `src/`, so a type error in a test file or under `scripts/` won't be caught by it.
