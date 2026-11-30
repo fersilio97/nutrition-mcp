@@ -21,12 +21,15 @@ on:
     pull_request_review:
         types: [submitted]
 
-concurrency:
-    group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
-    cancel-in-progress: false
-
 jobs:
     claude:
+        # Job-level on purpose: label changes made by this workflow (in-progress,
+        # needs-review) fire new `labeled` events. At workflow level those
+        # skipped runs would still queue in the group and could evict a pending
+        # `ready` run; at job level a job skipped by `if` never enters it.
+        concurrency:
+            group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
+            cancel-in-progress: false
         if: |
             github.event.sender.login == github.repository_owner && (
               (github.event_name == 'issues' && github.event.label.name == 'ready') ||
