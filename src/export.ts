@@ -531,43 +531,99 @@ export async function exportAllData(userId: string): Promise<FullExportResult> {
     };
 }
 
+const SWEEP_PAGE_SIZE = 1000;
+const SWEEP_CONCURRENCY = 10;
+
+/** The slice of a Supabase storage bucket the sweep uses (injectable for tests). */
+export interface SweepStorage {
+    list(
+        path: string,
+        options: {
+            limit: number;
+            offset?: number;
+            sortBy?: { column: string; order: string };
+        },
+    ): PromiseLike<{
+        data:
+            { name: string; updated_at?: string; created_at?: string }[] | null;
+        error: { message: string } | null;
+    }>;
+    remove(paths: string[]): PromiseLike<{ error: { message: string } | null }>;
+}
+
 /**
  * Delete export files older than the link TTL. Runs as a background sweep so no
  * export file outlives its signed URL by more than one sweep interval, even
  * across server restarts and for users who never export again.
  */
 export async function sweepStaleExports(): Promise<void> {
-    const storage = getSupabase().storage.from(EXPORT_BUCKET);
-    const cutoff = Date.now() - EXPORT_TTL_SECONDS * 1000;
+    await sweepStorage(
+        getSupabase().storage.from(EXPORT_BUCKET) as unknown as SweepStorage,
+    );
+}
 
-    // Files live under per-user folders, so list the root to enumerate folders,
-    // then list each folder to reach the files (with their timestamps).
-    const { data: folders, error: rootErr } = await storage.list("", {
-        limit: 1000,
-    });
-    if (rootErr) {
-        console.warn("Export sweep: failed to list bucket:", rootErr.message);
-        return;
+export async function sweepStorage(
+    storage: SweepStorage,
+    now: number = Date.now(),
+): Promise<void> {
+    const cutoff = now - EXPORT_TTL_SECONDS * 1000;
+
+    // Files live under per-user folders, so list the root to enumerate folders
+    // (paged: a single call is capped at SWEEP_PAGE_SIZE), then list each
+    // folder to reach the files (with their timestamps).
+    const folders: { name: string }[] = [];
+    for (let offset = 0; ; offset += SWEEP_PAGE_SIZE) {
+        const { data, error: rootErr } = await storage.list("", {
+            limit: SWEEP_PAGE_SIZE,
+            offset,
+            sortBy: { column: "name", order: "asc" },
+        });
+        if (rootErr) {
+            console.warn(
+                "Export sweep: failed to list bucket:",
+                rootErr.message,
+            );
+            return;
+        }
+        if (!data) return;
+        folders.push(...data);
+        if (data.length < SWEEP_PAGE_SIZE) break;
     }
-    if (!folders) return;
 
     const stalePaths: string[] = [];
-    for (const folder of folders) {
-        const { data: files, error: listErr } = await storage.list(
-            folder.name,
-            { limit: 1000 },
+    for (let i = 0; i < folders.length; i += SWEEP_CONCURRENCY) {
+        const batch = folders.slice(i, i + SWEEP_CONCURRENCY);
+        const results = await Promise.all(
+            batch.map(async (folder) => {
+                try {
+                    return {
+                        folder,
+                        ...(await storage.list(folder.name, {
+                            limit: SWEEP_PAGE_SIZE,
+                        })),
+                    };
+                } catch (e) {
+                    return {
+                        folder,
+                        data: null,
+                        error: { message: String(e) },
+                    };
+                }
+            }),
         );
-        if (listErr) {
-            console.warn(
-                `Export sweep: failed to list ${folder.name}:`,
-                listErr.message,
-            );
-            continue;
-        }
-        for (const file of files ?? []) {
-            const ts = file.updated_at ?? file.created_at;
-            if (ts && new Date(ts).getTime() < cutoff) {
-                stalePaths.push(`${folder.name}/${file.name}`);
+        for (const { folder, data: files, error: listErr } of results) {
+            if (listErr) {
+                console.warn(
+                    `Export sweep: failed to list ${folder.name}:`,
+                    listErr.message,
+                );
+                continue;
+            }
+            for (const file of files ?? []) {
+                const ts = file.updated_at ?? file.created_at;
+                if (ts && new Date(ts).getTime() < cutoff) {
+                    stalePaths.push(`${folder.name}/${file.name}`);
+                }
             }
         }
     }

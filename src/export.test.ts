@@ -8,6 +8,8 @@ import {
     buildWeightCsv,
     buildActivityCsv,
     EXPORT_ARCHIVE_FILES,
+    sweepStorage,
+    type SweepStorage,
 } from "./export.js";
 import type {
     Meal,
@@ -832,4 +834,83 @@ test("an archive assembled from the builders reads back file for file", () => {
     ] as const) {
         expect(contents[csv]!.split("\n")[0]).not.toBe("");
     }
+});
+
+// ── sweepStorage ────────────────────────────────────────────────────────────
+
+const SWEEP_NOW = Date.parse("2026-01-01T12:00:00Z");
+const STALE = "2026-01-01T09:00:00Z";
+const FRESH = "2026-01-01T11:59:00Z";
+
+function fakeStorage(
+    folderCount: number,
+    opts: { failFolder?: string; staleFrom?: number } = {},
+) {
+    const removed: string[][] = [];
+    const rootCalls: number[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const name = (i: number) => `u${String(i).padStart(5, "0")}`;
+    const storage: SweepStorage = {
+        async list(path, options) {
+            if (path === "") {
+                rootCalls.push(options.offset ?? 0);
+                const all = Array.from({ length: folderCount }, (_, i) => ({
+                    name: name(i),
+                }));
+                const off = options.offset ?? 0;
+                return {
+                    data: all.slice(off, off + options.limit),
+                    error: null,
+                };
+            }
+            inFlight++;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise((r) => setTimeout(r, 1));
+            inFlight--;
+            if (path === opts.failFolder)
+                return { data: null, error: { message: "boom" } };
+            const idx = Number(path.slice(1));
+            const stale = idx >= (opts.staleFrom ?? 0);
+            return {
+                data: [{ name: "x.zip", updated_at: stale ? STALE : FRESH }],
+                error: null,
+            };
+        },
+        async remove(paths) {
+            removed.push(paths);
+            return { error: null };
+        },
+    };
+    return { storage, removed, rootCalls, maxInFlight: () => maxInFlight };
+}
+
+test("sweepStorage pages the root listing past 1000 folders", async () => {
+    const f = fakeStorage(2500, { staleFrom: 2400 });
+    await sweepStorage(f.storage, SWEEP_NOW);
+    expect(f.rootCalls).toEqual([0, 1000, 2000]);
+    expect(f.removed).toHaveLength(1);
+    expect(f.removed[0]).toHaveLength(100);
+    expect(f.removed[0]).toContain("u02499/x.zip");
+    expect(f.removed[0]).toContain("u02400/x.zip");
+    expect(f.removed[0]).not.toContain("u02399/x.zip");
+});
+
+test("sweepStorage lists folders concurrently within a bound", async () => {
+    const f = fakeStorage(45);
+    await sweepStorage(f.storage, SWEEP_NOW);
+    expect(f.maxInFlight()).toBeGreaterThan(1);
+    expect(f.maxInFlight()).toBeLessThanOrEqual(10);
+});
+
+test("sweepStorage skips a folder whose list fails and sweeps the rest", async () => {
+    const f = fakeStorage(5, { failFolder: "u00002" });
+    await sweepStorage(f.storage, SWEEP_NOW);
+    expect(f.removed).toHaveLength(1);
+    expect(f.removed[0]!.sort()).toEqual([
+        "u00000/x.zip",
+        "u00001/x.zip",
+        "u00003/x.zip",
+        "u00004/x.zip",
+    ]);
 });
