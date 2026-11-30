@@ -40,6 +40,7 @@ The `.github/workflows/publish-mcp.yml` workflow then runs the tests, verifies t
 - `bun run format` - Format code with Prettier (4-space indentation)
 - `bun run format:check` - Verify the tree is prettier-clean (CI runs this on every PR)
 - `bun run typecheck` - Typecheck `src/` (CI runs this on every PR; it is scoped to `src/`, so a type error in a test file or under `scripts/` will not be caught)
+- `bun run verify` - The single pre-finish check, same as CI: `gen:all` + `format:check` + `typecheck` + `bun test`
 
 The committed tree is kept prettier-clean, so `bun run format` only rewrites files you actually edited. Generated output that must not be formatted goes in `.prettierignore`.
 
