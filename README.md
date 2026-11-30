@@ -209,7 +209,7 @@ Claude can work on this repo unattended; the rules are in [AUTONOMY.md](AUTONOMY
 
 - **Hand off work:** label an issue `ready` (it needs acceptance criteria). Claude opens a PR labelled `autonomous`.
 - **Give feedback:** comment `@claude …` on an issue or PR.
-- **Auto-merge:** an `autonomous` PR merges by itself once CI is green.
+- **Auto-merge:** an `autonomous` PR merges once `bun run verify` (the same checks as CI) passes on its commit. Later commits (e.g. after an `@claude` comment) merge once CI is green.
 - **Stop a merge:** add the `hold` label.
 - **`needs-review`:** the PR touches a protected path, so it will not auto-merge and a human must review it. The list is in [AUTONOMY.md](AUTONOMY.md).
 - **`blocked`:** Claude could not finish (for example `bun run verify` kept failing); read its comment on the issue.
