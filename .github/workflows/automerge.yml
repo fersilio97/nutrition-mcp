@@ -28,7 +28,9 @@ jobs:
             startsWith(github.event.workflow_run.head_branch, 'claude/')
         runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         env:
-            GH_TOKEN: ${{ github.token }}
+            # The owner's PAT, so the merge push triggers CI on the default
+            # branch (the deployer waits for it).
+            GH_TOKEN: ${{ secrets.LOOP_PAT || github.token }}
             HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
             BRANCH: ${{ github.event.workflow_run.head_branch }}
             SHA: ${{ github.event.workflow_run.head_sha }}

@@ -198,7 +198,10 @@ jobs:
             pull-requests: write
             issues: write
         env:
-            GH_TOKEN: ${{ github.token }}
+            # The owner's PAT: a merge pushed with it triggers CI on the default
+            # branch, which the pull-based deployer waits for (GITHUB_TOKEN
+            # pushes trigger nothing).
+            GH_TOKEN: ${{ secrets.LOOP_PAT || github.token }}
             HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
         steps:
             - name: Checkout default branch (trusted merge rules)
