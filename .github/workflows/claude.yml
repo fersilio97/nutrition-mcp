@@ -65,6 +65,7 @@ jobs:
               run: gh issue edit "$ISSUE" --add-label in-progress
 
             - name: Run Claude Code
+              id: claude
               uses: anthropics/claude-code-action@v1
               with:
                   claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -73,6 +74,24 @@ jobs:
                       --max-turns 80
                       --allowedTools "Bash(bun install),Bash(bun test:*),Bash(bun run verify),Bash(bun run format),Bash(bun run format:check),Bash(bun run typecheck),Bash(bun run gen:all),Bash(bun run gen:pages)"
                       --append-system-prompt "Before changing anything, read AUTONOMY.md and follow it exactly. Run `bun run verify` before you finish and report its result. If the task needs a decision AUTONOMY.md reserves for the human, stop and ask in your comment instead of guessing."
+
+            # Opened with the Claude App token, not GITHUB_TOKEN: a PR opened by
+            # GITHUB_TOKEN does not trigger CI, and auto-merge waits on CI.
+            - name: Open pull request
+              if: github.event_name == 'issues' && success() && steps.claude.outputs.branch_name != ''
+              env:
+                  GH_TOKEN: ${{ steps.claude.outputs.github_token }}
+                  BRANCH: ${{ steps.claude.outputs.branch_name }}
+                  TITLE: ${{ github.event.issue.title }}
+              run: |
+                  ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$BRANCH" -q .ahead_by 2>/dev/null || echo 0)
+                  if [ "${ahead:-0}" -gt 0 ]; then
+                    gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+                      --title "$TITLE" --label autonomous \
+                      --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop. Auto-merges when CI is green unless it touches a protected path (see AUTONOMY.md) or carries the \`hold\` label."
+                  else
+                    echo "No commits on $BRANCH: nothing to open."
+                  fi
 
             - name: Mark issue ready for review
               if: github.event_name == 'issues' && success()
