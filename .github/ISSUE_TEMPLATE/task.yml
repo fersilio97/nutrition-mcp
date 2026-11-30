@@ -1,0 +1,36 @@
+name: Task (feature or bug)
+description: Work item for the backlog. Add the `ready` label once the acceptance criteria are complete; that hands it to Claude.
+labels: ["idea"]
+body:
+    - type: dropdown
+      id: kind
+      attributes:
+          label: Kind
+          options:
+              - Feature
+              - Bug
+      validations:
+          required: true
+    - type: textarea
+      id: what
+      attributes:
+          label: What and why
+          description: For a feature, the idea and why it matters. For a bug, what is wrong, expected vs actual, and repro steps.
+      validations:
+          required: true
+    - type: textarea
+      id: acceptance
+      attributes:
+          label: Acceptance criteria
+          description: Checkable statements. Claude will not start without them.
+          placeholder: |
+              - [ ] ...
+              - [ ] ...
+      validations:
+          required: true
+    - type: textarea
+      id: out-of-scope
+      attributes:
+          label: Out of scope
+      validations:
+          required: false

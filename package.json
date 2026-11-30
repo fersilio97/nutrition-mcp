@@ -33,6 +33,7 @@
         "harness": "bun run scripts/widget-harness.ts",
         "dashboard:preview": "bun --watch scripts/dashboard-preview.ts",
         "test": "bun test",
+        "verify": "bun run gen:all && bun run format:check && bun run typecheck && bun test",
         "format": "bunx prettier --write .",
         "format:check": "bunx prettier --check .",
         "typecheck": "bun run scripts/typecheck.ts",
