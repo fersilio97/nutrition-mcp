@@ -1,13 +1,15 @@
-# Autonomous development loop (see AUTONOMY.md).
+# Autonomous development loop (see AUTONOMY.md and README → Autonomous development).
 #
-# - Labelling an issue `ready` makes Claude implement it on a new branch and
-#   reply with a link to a prefilled PR (the action never opens or merges PRs).
-# - Commenting `@claude …` on an issue or PR makes Claude answer or push more
-#   commits — that is the feedback channel from GitHub mobile.
+# - An issue labelled `ready` (by triage.yml or by the owner): Claude implements
+#   it on a branch, this workflow opens the PR, verifies it and merges it.
+# - `@claude …` on an issue or PR: Claude answers or pushes more commits.
 #
-# Only the repository owner can trigger it: this repo is public, and every run
-# spends the owner's Claude subscription (CLAUDE_CODE_OAUTH_TOKEN, created with
-# `claude setup-token`, valid one year).
+# Jobs are split by privilege. `implement` runs Claude; `verify` runs the PR's
+# code with a read-only token and no stored git credentials; only `merge`
+# holds write access, and it runs the merge rules from `main`.
+#
+# Triggers only for the repository owner (the owner's PAT counts too): the repo
+# is public and every run spends the owner's Claude subscription.
 
 name: Claude
 
@@ -22,15 +24,15 @@ on:
         types: [submitted]
 
 jobs:
-    claude:
-        # Job-level on purpose: label changes made by this workflow (in-progress,
-        # needs-review) fire new `labeled` events. At workflow level those
-        # skipped runs would still queue in the group and could evict a pending
-        # `ready` run; at job level a job skipped by `if` never enters it.
+    implement:
+        # Job-level on purpose: label changes made by these workflows fire new
+        # `labeled` events; at workflow level those skipped runs would queue in
+        # the group and could evict a pending `ready` run.
         concurrency:
             group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
             cancel-in-progress: false
         if: |
+            vars.AUTONOMY_PAUSED != 'true' &&
             github.event.sender.login == github.repository_owner && (
               (github.event_name == 'issues' && github.event.label.name == 'ready') ||
               (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
@@ -48,16 +50,14 @@ jobs:
         env:
             GH_TOKEN: ${{ github.token }}
             ISSUE: ${{ github.event.issue.number }}
+        outputs:
+            pr: ${{ steps.pr.outputs.number }}
+            branch: ${{ steps.claude.outputs.branch_name }}
         steps:
             - name: Checkout repository
               uses: actions/checkout@v5
               with:
                   fetch-depth: 1
-
-            # Taken from the commit under `main` before Claude can touch the
-            # tree, so the merge rules never come from the code they judge.
-            - name: Keep trusted merge script
-              run: cp .github/scripts/automerge.sh "$RUNNER_TEMP/automerge.sh"
 
             - name: Set up Bun
               uses: oven-sh/setup-bun@v2
@@ -80,14 +80,15 @@ jobs:
                       --allowedTools "Bash(bun install),Bash(bun test:*),Bash(bun run verify),Bash(bun run format),Bash(bun run format:check),Bash(bun run typecheck),Bash(bun run gen:all),Bash(bun run gen:pages)"
                       --append-system-prompt "Before changing anything, read AUTONOMY.md and follow it exactly. Run `bun run verify` before you finish and report its result. If the task needs a decision AUTONOMY.md reserves for the human, stop and ask in your comment instead of guessing."
 
-            # Opened with GITHUB_TOKEN: the Claude App token in the action's
-            # outputs is already revoked when the action returns. Runs started by
-            # GITHUB_TOKEN never chain into other workflows (no CI, no
-            # workflow_run), so this job verifies and merges the PR itself.
+            # The owner's PAT when present: its events trigger CI and other
+            # workflows, and closing keywords apply. GITHUB_TOKEN works too, but
+            # nothing chains from it. The Claude App token in the action's
+            # outputs cannot be used: it is revoked when the action returns.
             - name: Open pull request
               id: pr
-              if: github.event_name == 'issues' && success() && steps.claude.outputs.branch_name != ''
+              if: github.event_name == 'issues' && steps.claude.outputs.branch_name != ''
               env:
+                  GH_TOKEN: ${{ secrets.LOOP_PAT || github.token }}
                   BRANCH: ${{ steps.claude.outputs.branch_name }}
                   TITLE: ${{ github.event.issue.title }}
               run: |
@@ -102,31 +103,81 @@ jobs:
                     --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop. Auto-merges once \`bun run verify\` passes on it, unless it touches a protected path (see AUTONOMY.md) or carries the \`hold\` label.")
                   echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
 
-            # Same checks as CI, on the exact commit that will be merged. No
-            # GitHub token in this step: it runs code from the PR branch.
-            - name: Verify PR branch
-              id: verify
-              if: steps.pr.outputs.number != ''
-              env:
-                  GH_TOKEN: ""
-                  BRANCH: ${{ steps.claude.outputs.branch_name }}
+    # Runs the PR's code, so it gets a read-only token and does not keep it in
+    # .git/config: nothing it runs can push or merge.
+    verify:
+        needs: implement
+        if: needs.implement.outputs.pr != ''
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        permissions:
+            contents: read
+        outputs:
+            sha: ${{ steps.sha.outputs.sha }}
+        steps:
+            - name: Checkout PR branch
+              uses: actions/checkout@v5
+              with:
+                  ref: ${{ needs.implement.outputs.branch }}
+                  fetch-depth: 1
+                  persist-credentials: false
+
+            - name: Record commit
+              id: sha
+              run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+            - name: Set up Bun
+              uses: oven-sh/setup-bun@v2
+
+            - name: Verify (same checks as CI)
               run: |
-                  set -euo pipefail
-                  git fetch --depth=1 origin "$BRANCH"
-                  git checkout --detach FETCH_HEAD
-                  echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
                   bun install --frozen-lockfile
                   bun run verify
 
-            - name: Auto-merge
-              if: steps.pr.outputs.number != ''
-              working-directory: ${{ runner.temp }}
-              run: bash "$RUNNER_TEMP/automerge.sh" "${{ steps.pr.outputs.number }}" "${{ steps.verify.outputs.sha }}"
+    merge:
+        needs: [implement, verify]
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            contents: write
+            pull-requests: write
+            issues: write
+        env:
+            GH_TOKEN: ${{ github.token }}
+        steps:
+            - name: Checkout main (trusted merge rules)
+              uses: actions/checkout@v5
+              with:
+                  ref: main
+                  fetch-depth: 1
+                  persist-credentials: false
 
-            - name: Clear issue work labels
-              if: github.event_name == 'issues' && success()
-              run: gh issue edit "$ISSUE" --remove-label ready --remove-label in-progress
+            - name: Merge if eligible
+              run: bash .github/scripts/automerge.sh "${{ needs.implement.outputs.pr }}" "${{ needs.verify.outputs.sha }}"
 
-            - name: Mark issue blocked
-              if: github.event_name == 'issues' && failure()
-              run: gh issue edit "$ISSUE" --remove-label in-progress --add-label blocked
+    # Issue bookkeeping for `ready` runs, whatever happened above.
+    report:
+        needs: [implement, verify, merge]
+        if: always() && github.event_name == 'issues' && needs.implement.result != 'skipped'
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            issues: write
+        env:
+            GH_TOKEN: ${{ github.token }}
+            ISSUE: ${{ github.event.issue.number }}
+            FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+            PR: ${{ needs.implement.outputs.pr }}
+        steps:
+            - name: Update issue labels
+              run: |
+                  R="$GITHUB_REPOSITORY"
+                  if [ "$FAILED" = "true" ]; then
+                    gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress --add-label blocked
+                  elif [ -z "$PR" ]; then
+                    # Claude finished without code: per AUTONOMY.md that means it
+                    # stopped to ask the owner something (see its comment).
+                    gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress --add-label "👤 needs-you"
+                  else
+                    gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress
+                  fi

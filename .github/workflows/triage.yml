@@ -1,0 +1,101 @@
+# Triage every new issue from the owner (by hand, or from scout.yml via the
+# owner's PAT). Claude only reads and decides; the next step applies it:
+#
+#   auto      → acceptance criteria filled in if missing, label `ready`
+#               (which starts claude.yml straight away)
+#   needs_you → label `👤 needs-you` and a comment saying what to decide
+#   duplicate → comment, label `duplicate`, close as not planned
+#
+# Rules for the decision are in AUTONOMY.md → "Triage". Issues opened with a
+# work label already set (ready, in-progress, needs-you, blocked) are left alone.
+
+name: Triage
+
+on:
+    issues:
+        types: [opened]
+
+jobs:
+    triage:
+        if: |
+            vars.AUTONOMY_PAUSED != 'true' &&
+            github.event.sender.login == github.repository_owner &&
+            !contains(github.event.issue.labels.*.name, 'ready') &&
+            !contains(github.event.issue.labels.*.name, 'in-progress') &&
+            !contains(github.event.issue.labels.*.name, '👤 needs-you') &&
+            !contains(github.event.issue.labels.*.name, 'blocked')
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        permissions:
+            contents: read
+            issues: write
+            id-token: write
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 1
+                  persist-credentials: false
+
+            - name: Decide
+              id: decide
+              uses: anthropics/claude-code-action@v1
+              with:
+                  claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  prompt: |
+                      Triage issue #${{ github.event.issue.number }} in ${{ github.repository }}. Do not change any file, comment, or label: only return the structured result.
+
+                      1. Read AUTONOMY.md (section "Triage" is the rulebook), then the issue with mcp__github__get_issue.
+                      2. Search open AND closed issues for the same problem (mcp__github__search_issues). Only call it a duplicate when it is clearly the same problem.
+                      3. Look at the code the issue touches (Read/Grep/Glob) so the decision and criteria are grounded in the real files.
+                      4. Decide `auto` only if every AUTONOMY.md "auto" condition holds; otherwise `needs_you`.
+                      5. acceptance_criteria: if the issue has no usable acceptance criteria, write a short Markdown checklist (`- [ ] …`) that a reviewer could check mechanically, ending with "`bun run verify` passes". If it already has good ones, return an empty string.
+                      6. note: for needs_you, the exact decision or information the owner must give (short, concrete). For auto, one line on why it is safe. For duplicate, which issue and why.
+                  claude_args: |
+                      --max-turns 30
+                      --allowedTools "Read,Grep,Glob,mcp__github__get_issue,mcp__github__get_issue_comments,mcp__github__search_issues,mcp__github__list_issues"
+                      --json-schema '{"type":"object","properties":{"decision":{"type":"string","enum":["auto","needs_you","duplicate"]},"duplicate_of":{"type":"integer"},"priority":{"type":"string","enum":["p0","p1","p2"]},"acceptance_criteria":{"type":"string"},"note":{"type":"string"}},"required":["decision","priority","acceptance_criteria","note"]}'
+
+            # The owner's PAT so that adding `ready` triggers claude.yml; with
+            # GITHUB_TOKEN the label is applied but nothing starts.
+            - name: Apply
+              env:
+                  GH_TOKEN: ${{ secrets.LOOP_PAT || github.token }}
+                  OUT: ${{ steps.decide.outputs.structured_output }}
+                  ISSUE: ${{ github.event.issue.number }}
+              run: |
+                  set -euo pipefail
+                  R="$GITHUB_REPOSITORY"
+                  decision=$(jq -r '.decision // empty' <<<"$OUT")
+                  priority=$(jq -r '.priority // "p2"' <<<"$OUT")
+                  criteria=$(jq -r '.acceptance_criteria // ""' <<<"$OUT")
+                  note=$(jq -r '.note // ""' <<<"$OUT")
+                  dup=$(jq -r '.duplicate_of // empty' <<<"$OUT")
+
+                  case "$decision" in
+                    duplicate)
+                      if [ -n "$dup" ]; then
+                        gh issue comment "$ISSUE" --repo "$R" --body "Triage: duplicate of #$dup. $note"
+                        gh issue edit "$ISSUE" --repo "$R" --add-label duplicate
+                        gh issue close "$ISSUE" --repo "$R" --reason "not planned"
+                        exit 0
+                      fi
+                      decision=needs_you ;;
+                    auto|needs_you) ;;
+                    *) echo "No usable triage output: $OUT"; decision=needs_you; note="Triage produced no decision; please look at this one." ;;
+                  esac
+
+                  if [ -n "$criteria" ]; then
+                    gh issue view "$ISSUE" --repo "$R" --json body -q .body > body.md
+                    printf '\n\n### Acceptance criteria (proposed by triage)\n%s\n' "$criteria" >> body.md
+                    gh issue edit "$ISSUE" --repo "$R" --body-file body.md
+                  fi
+
+                  gh issue edit "$ISSUE" --repo "$R" --add-label "$priority" --remove-label idea
+                  if [ "$decision" = "auto" ]; then
+                    gh issue comment "$ISSUE" --repo "$R" --body "Triage: **auto** — $note"
+                    gh issue edit "$ISSUE" --repo "$R" --add-label ready
+                  else
+                    gh issue comment "$ISSUE" --repo "$R" --body "Triage: **👤 needs-you** — $note"$'\n\n'"Reply here or edit the issue, then swap the label for \`ready\` to start it."
+                    gh issue edit "$ISSUE" --repo "$R" --add-label "👤 needs-you"
+                  fi

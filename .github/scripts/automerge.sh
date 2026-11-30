@@ -8,7 +8,7 @@
 #
 # Merges only when: the PR head is still the SHA that passed, the PR carries
 # `autonomous` and not `hold`, and no changed file is protected. Otherwise it
-# labels the PR `needs-review` (protected paths) or leaves it alone.
+# labels the PR `👤 needs-you` (protected paths) or leaves it alone.
 set -euo pipefail
 
 pr="$1"
@@ -28,7 +28,7 @@ case ",$labels," in *,hold,*) echo "On hold"; exit 0;; esac
 
 blocked=$(gh pr diff "$pr" --repo "$R" --name-only | grep -E "$PROTECTED" || true)
 if [ -n "$blocked" ]; then
-  gh pr edit "$pr" --repo "$R" --add-label needs-review
+  gh pr edit "$pr" --repo "$R" --add-label "👤 needs-you"
   gh pr comment "$pr" --repo "$R" --body "Not auto-merging: touches protected paths, needs a human review."$'\n\n'"$(echo "$blocked" | sed 's/^/- `/; s/$/`/')"
   exit 0
 fi

@@ -1,0 +1,135 @@
+# Nightly scout: Claude reads the codebase looking for one focus area per day
+# (bugs, performance, test gaps, cleanup, improvements) and returns findings;
+# a plain step files them as issues labelled `source:scout` with the owner's
+# PAT, so triage.yml picks each one up (auto → `ready`, or `👤 needs-you`).
+#
+# Guards, all enforced outside the model:
+#   - needs the LOOP_PAT secret (otherwise nothing it files would trigger triage)
+#   - skips when AUTONOMY_PAUSED=true
+#   - skips when >= MAX_OPEN scout issues are still open, or >= MAX_INFLIGHT
+#     issues are `ready`/`in-progress` (parallel runs off one main conflict)
+#   - files at most MAX_NEW issues per run; drops titles that already exist in
+#     open or closed issues
+
+name: Scout
+
+on:
+    schedule:
+        - cron: "0 9 * * *" # daily, 09:00 UTC (night in US time zones)
+    workflow_dispatch:
+        inputs:
+            focus:
+                description: "bugs | performance | tests | cleanup | improvements (empty = today's rotation)"
+                required: false
+
+env:
+    MAX_NEW: 3
+    MAX_OPEN: 6
+    MAX_INFLIGHT: 3
+
+jobs:
+    scout:
+        if: vars.AUTONOMY_PAUSED != 'true'
+        runs-on: ubuntu-latest
+        timeout-minutes: 40
+        permissions:
+            contents: read
+            issues: read
+            id-token: write
+        steps:
+            - name: Guards
+              id: guard
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  HAS_PAT: ${{ secrets.LOOP_PAT != '' }}
+                  FOCUS_IN: ${{ inputs.focus }}
+              run: |
+                  set -euo pipefail
+                  R="$GITHUB_REPOSITORY"
+                  stop() { echo "Skipping: $1"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+                  [ "$HAS_PAT" = "true" ] || stop "LOOP_PAT secret is not set"
+                  open=$(gh issue list --repo "$R" --label source:scout --state open --limit 100 --json number -q length)
+                  [ "$open" -lt "$MAX_OPEN" ] || stop "$open scout issues still open"
+                  ready=$(gh issue list --repo "$R" --label ready --state open --limit 100 --json number -q length)
+                  busy=$(gh issue list --repo "$R" --label in-progress --state open --limit 100 --json number -q length)
+                  [ $((ready + busy)) -lt "$MAX_INFLIGHT" ] || stop "$((ready + busy)) issues ready/in progress"
+
+                  areas=(bugs performance tests cleanup improvements)
+                  focus="${FOCUS_IN:-${areas[$(( $(date +%j | sed 's/^0*//') % 5 ))]}}"
+                  echo "focus=$focus" >> "$GITHUB_OUTPUT"
+                  echo "new=$(( MAX_NEW < MAX_OPEN - open ? MAX_NEW : MAX_OPEN - open ))" >> "$GITHUB_OUTPUT"
+
+                  mkdir -p "$RUNNER_TEMP/scout"
+                  gh issue list --repo "$R" --state all --limit 300 --json number,title,state \
+                    -q '.[] | "#\(.number) [\(.state)] \(.title)"' > "$RUNNER_TEMP/scout/existing-issues.txt"
+                  echo "go=true" >> "$GITHUB_OUTPUT"
+
+            - name: Checkout repository
+              if: steps.guard.outputs.go == 'true'
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 50
+                  persist-credentials: false
+
+            - name: Set up Bun
+              if: steps.guard.outputs.go == 'true'
+              uses: oven-sh/setup-bun@v2
+
+            - name: Install dependencies
+              if: steps.guard.outputs.go == 'true'
+              run: |
+                  bun install --frozen-lockfile
+                  cp "$RUNNER_TEMP/scout/existing-issues.txt" existing-issues.txt
+
+            - name: Scout
+              id: scout
+              if: steps.guard.outputs.go == 'true'
+              uses: anthropics/claude-code-action@v1
+              with:
+                  claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  prompt: |
+                      You are the scout for ${{ github.repository }}. Today's focus: **${{ steps.guard.outputs.focus }}**.
+                      Find at most ${{ steps.guard.outputs.new }} concrete, worthwhile problems or improvements in that area. Do not change any file; only return the structured result.
+
+                      1. Read CLAUDE.md and AUTONOMY.md first. Prefer findings that AUTONOMY.md → "Triage" would class as auto: mechanically checkable and small.
+                      2. Read existing-issues.txt (all open and closed issues). Never return something already filed there, even reworded.
+                      3. Ground every finding in the code: cite file paths and lines, and run tests or the typecheck when they can prove it. No speculative or generic advice ("add more tests", "consider caching").
+                         - bugs: wrong behaviour you can show with a failing test or a clear trace through the code.
+                         - performance: a measurable cost (N+1 queries, repeated work, unbounded loops, oversized payloads); say how to measure it.
+                         - tests: important behaviour with no test; name the cases.
+                         - cleanup: dead code, duplication, stale docs or comments that contradict the code.
+                         - improvements: a small user-visible improvement with its exact intended behaviour.
+                      4. Quality over quantity: zero findings is a valid answer.
+
+                      For each finding: title (short, imperative, English), kind, body (what is wrong or missing and why it matters), evidence (paths, lines, commands and output), acceptance_criteria (Markdown checklist a reviewer can check mechanically, ending with "`bun run verify` passes").
+                  claude_args: |
+                      --max-turns 60
+                      --allowedTools "Read,Grep,Glob,Bash(bun test:*),Bash(bun run typecheck),Bash(git log:*),Bash(git blame:*)"
+                      --json-schema '{"type":"object","properties":{"findings":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"kind":{"type":"string","enum":["bug","performance","tests","cleanup","improvement"]},"body":{"type":"string"},"evidence":{"type":"string"},"acceptance_criteria":{"type":"string"}},"required":["title","kind","body","evidence","acceptance_criteria"]}}},"required":["findings"]}'
+
+            # The owner's PAT: issues it opens fire `issues: opened`, so
+            # triage.yml runs on each one.
+            - name: File issues
+              if: steps.guard.outputs.go == 'true'
+              env:
+                  GH_TOKEN: ${{ secrets.LOOP_PAT }}
+                  OUT: ${{ steps.scout.outputs.structured_output }}
+                  NEW: ${{ steps.guard.outputs.new }}
+              run: |
+                  set -euo pipefail
+                  R="$GITHUB_REPOSITORY"
+                  existing="$RUNNER_TEMP/scout/existing-issues.txt"
+                  [ -n "$OUT" ] || OUT='{"findings":[]}'
+                  n=$(jq '.findings | length' <<<"$OUT")
+                  echo "Scout returned $n finding(s)"
+                  filed=0
+                  for i in $(seq 0 $((n - 1))); do
+                    [ "$filed" -lt "$NEW" ] || break
+                    f=$(jq -c ".findings[$i]" <<<"$OUT")
+                    title=$(jq -r .title <<<"$f")
+                    if grep -qiF -- "] $title" "$existing"; then echo "Exists, skipping: $title"; continue; fi
+                    jq -r '"### What and why\n\(.body)\n\n### Evidence\n\(.evidence)\n\n### Acceptance criteria\n\(.acceptance_criteria)\n\n_Filed by the nightly scout (focus: \(.kind))._"' <<<"$f" > body.md
+                    gh issue create --repo "$R" --title "$title" --body-file body.md --label source:scout
+                    filed=$((filed + 1))
+                  done
+                  echo "Filed $filed issue(s)"

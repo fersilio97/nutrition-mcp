@@ -207,11 +207,12 @@ For in-chat widget development (`public/widgets/`), `bun run harness` starts a l
 
 Claude can work on this repo unattended; the rules are in [AUTONOMY.md](AUTONOMY.md).
 
-- **Hand off work:** label an issue `ready` (it needs acceptance criteria). Claude opens a PR labelled `autonomous`.
+- **Open an issue:** triage reads it, adds acceptance criteria if missing, and either starts it (`ready`) or labels it **`👤 needs-you`** with a comment saying what it needs from you.
+- **`👤 needs-you`:** the only label that means you have to act, on issues (a decision) and PRs (a protected path, see [AUTONOMY.md](AUTONOMY.md)). Answer, then swap it for `ready` (issue) or merge (PR).
+- **Start something yourself:** label an issue `ready` (triage is skipped).
 - **Give feedback:** comment `@claude …` on an issue or PR.
 - **Auto-merge:** an `autonomous` PR merges once `bun run verify` (the same checks as CI) passes on its commit. Later commits (e.g. after an `@claude` comment) merge once CI is green.
-- **Stop a merge:** add the `hold` label.
-- **`needs-review`:** the PR touches a protected path, so it will not auto-merge and a human must review it. The list is in [AUTONOMY.md](AUTONOMY.md).
+- **Stop a merge:** add the `hold` label. **Stop everything:** set the repo variable `AUTONOMY_PAUSED` to `true`.
 - **`blocked`:** Claude could not finish (for example `bun run verify` kept failing); read its comment on the issue.
 
 Merging to `main` deploys nothing. Deploying is a separate step (see [Deploy](#deploy)).
