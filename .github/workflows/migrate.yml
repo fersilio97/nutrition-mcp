@@ -16,6 +16,11 @@ on:
     push:
         branches: [main]
     workflow_dispatch:
+        inputs:
+            force_backup:
+                description: "Take the encrypted backup even if this commit adds no migration"
+                type: boolean
+                default: false
 
 concurrency:
     group: migrate
@@ -41,6 +46,43 @@ jobs:
             - name: Set up Bun
               if: steps.cfg.outputs.migrate_cmd != '' && steps.cfg.outputs.setup_bun == 'true'
               uses: oven-sh/setup-bun@v2
+
+            # Before a push that brings migrations: dump the app's schemas
+            # (BACKUP_SCHEMAS), gzip and encrypt them with the DB URL itself
+            # (whoever can decrypt could already read the DB), keep 14 days.
+            # A failed backup stops the migration.
+            # Restore: openssl enc -d -aes-256-cbc -pbkdf2 -pass env:SUPABASE_DB_URL -in backup.sql.gz.enc | gunzip > backup.sql
+            - name: Encrypted backup before migrating
+              id: backup
+              if: steps.cfg.outputs.migrate_cmd != '' && steps.cfg.outputs.backup_schemas != ''
+              env:
+                  SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+                  MIGRATIONS: ${{ steps.cfg.outputs.migrations }}
+                  SCHEMAS: ${{ steps.cfg.outputs.backup_schemas }}
+                  FORCE: ${{ inputs.force_backup }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "$SUPABASE_DB_URL" ]; then echo "No DB URL: no backup."; exit 0; fi
+                  if [ "$FORCE" != "true" ] && ! git diff --name-only HEAD~1 HEAD | grep -qE "$MIGRATIONS"; then
+                    echo "No migration in this push (or no DB URL): no backup needed."; exit 0
+                  fi
+                  args=(); for s in $SCHEMAS; do args+=(--schema="$s"); done
+                  docker run --rm -e PGURL="$SUPABASE_DB_URL" postgres:17 \
+                    pg_dump --no-owner --no-privileges "${args[@]}" "$SUPABASE_DB_URL" \
+                    | gzip -9 | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:SUPABASE_DB_URL -out backup.sql.gz.enc
+                  size=$(stat -c %s backup.sql.gz.enc)
+                  [ "$size" -gt 200 ] || { echo "::error::backup is suspiciously small ($size bytes)"; exit 1; }
+                  echo "Backup: $size bytes (encrypted)"
+                  echo "made=true" >> "$GITHUB_OUTPUT"
+
+            - name: Keep the backup (14 days)
+              if: steps.backup.outputs.made == 'true'
+              uses: actions/upload-artifact@v4
+              with:
+                  name: db-backup-${{ github.sha }}
+                  path: backup.sql.gz.enc
+                  retention-days: 14
+                  if-no-files-found: error
 
             - name: Apply pending migrations
               env:
