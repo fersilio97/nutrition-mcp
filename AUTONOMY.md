@@ -6,21 +6,51 @@ running without a human watching.
 
 ## Level: L2
 
-Claude works on a branch; the workflow opens the PR (label `autonomous`), runs
-`bun run verify` on it and merges it (later commits: once CI is green, via
-`.github/workflows/automerge.yml`; rules in `.github/scripts/automerge.sh`). It does not merge,
-and labels the PR `needs-review` instead, when the diff touches a protected
-path: `supabase/`, `.github/`, `AUTONOMY.md`, `CLAUDE.md`, `package.json`,
-`bun.lock`, `.env*`. The owner can stop any merge with the `hold` label.
-Claude itself never merges, never deploys, and never runs `supabase db push`;
-merging to `main` deploys nothing (deploying is `deploy-asus`).
+Every new issue goes through triage (`.github/workflows/triage.yml`), which
+either labels it `ready` (work starts by itself) or `👤 needs-you` (the owner
+decides). For `ready` issues Claude works on a branch; the workflow opens the PR
+(label `autonomous`), runs `bun run verify` on it in a read-only job and merges
+it (later commits: once CI is green, via `.github/workflows/automerge.yml`;
+rules in `.github/scripts/automerge.sh`). It does not merge, and labels the PR
+`👤 needs-you` instead, when the diff touches a protected path: `supabase/`,
+`.github/`, `AUTONOMY.md`, `CLAUDE.md`, `package.json`, `bun.lock`, `.env*`.
+The owner can stop any merge with the `hold` label, and everything with the
+repo variable `AUTONOMY_PAUSED=true`. Claude itself never merges, never
+deploys, and never runs `supabase db push`; merging to `main` deploys nothing
+(deploying is `deploy-asus`).
 
-So keep each change small and inside the issue: a green CI is the only gate
-before it lands on `main`.
+So keep each change small and inside the issue: `bun run verify` is the only
+gate before it lands on `main`.
+
+`👤 needs-you` is the one label that means "the owner has to act". Use it,
+never anything else, for that meaning.
 
 Levels, for reference: `L0` plan only (comment, no code) · `L1` branch + PR link,
 human merges · `L2` auto-merge when CI is green and the diff stays inside the
 allowlist · `L3` L2 plus automatic deploy.
+
+## Triage
+
+Decide **auto** only if all of these hold:
+
+- The result can be checked mechanically: a test that fails before and passes
+  after, a typecheck or format error, dead or duplicated code, a wrong doc
+  statement, a broken link, or a copy fix whose correct text is unambiguous.
+- It fits in one small PR, inside the "Do without asking" areas below.
+- It needs no product, UX, pricing, data-model or naming choice that the issue
+  leaves open.
+
+Everything else is **needs_you**, in particular:
+
+- Anything in "Stop and ask" below, or that would touch a protected path.
+- New features or behaviour changes a user would notice, unless the issue
+  spells out the exact behaviour.
+- Performance changes that `bun run verify` cannot measure (no benchmark or
+  test proves the gain).
+- Issues that are vague, contradictory, or bundle several unrelated changes.
+
+When unsure, choose needs_you. Priority: `p0` broken for users or data at risk,
+`p1` wrong or slow but working, `p2` everything else.
 
 ## Definition of Ready
 

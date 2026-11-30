@@ -22,6 +22,7 @@ permissions:
 jobs:
     merge:
         if: >-
+            vars.AUTONOMY_PAUSED != 'true' &&
             github.event.workflow_run.conclusion == 'success' &&
             github.event.workflow_run.event == 'pull_request' &&
             startsWith(github.event.workflow_run.head_branch, 'claude/')
@@ -36,6 +37,7 @@ jobs:
               with:
                   ref: main
                   fetch-depth: 1
+                  persist-credentials: false
 
             - name: Merge if eligible
               run: |

@@ -1,5 +1,5 @@
 name: Task (feature or bug)
-description: Work item for the backlog. Add the `ready` label once the acceptance criteria are complete; that hands it to Claude.
+description: Work item for the backlog. Triage starts it on its own (`ready`) or labels it `👤 needs-you` if it needs a decision from you.
 labels: ["idea"]
 body:
     - type: dropdown
@@ -22,12 +22,12 @@ body:
       id: acceptance
       attributes:
           label: Acceptance criteria
-          description: Checkable statements. Claude will not start without them.
+          description: Checkable statements. Leave empty and triage will propose them.
           placeholder: |
               - [ ] ...
               - [ ] ...
       validations:
-          required: true
+          required: false
     - type: textarea
       id: out-of-scope
       attributes:
