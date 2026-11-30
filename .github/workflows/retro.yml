@@ -81,10 +81,22 @@ jobs:
               if: steps.gather.outputs.go == 'true'
               env:
                   GH_TOKEN: ${{ secrets.LOOP_PAT }}
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
                   OUT: ${{ steps.review.outputs.structured_output }}
               run: |
                   set -euo pipefail
                   [ -n "$OUT" ] || { echo "No retro output"; exit 0; }
+                  # Nothing to change: no issue, just one line in the hub feed.
+                  if [ "$(jq '.proposals | length' <<<"$OUT")" -eq 0 ]; then
+                    summary=$(jq -r '.summary' <<<"$OUT" | tr '\n' ' ' | cut -c1-280)
+                    echo "No proposals: $summary"
+                    if [ -n "${HUB_AGENT_TOKEN:-}" ]; then
+                      curl -fsS -m 20 -X POST https://hub.labucu.com/api/agent/events \
+                        -H "Authorization: Bearer $HUB_AGENT_TOKEN" -H 'Content-Type: application/json' \
+                        -d "$(jq -n --arg s "retro:${GITHUB_REPOSITORY#*/}" --arg m "Retro: no rule changes. $summary" '{source:$s,message:$m}')" >/dev/null || true
+                    fi
+                    exit 0
+                  fi
                   {
                     echo "### Week in review"
                     jq -r '.summary' <<<"$OUT"
