@@ -1,8 +1,8 @@
 name: CI
 
-# Runs on every pull request and on every push to main. Merging to main is the
-# release — DigitalOcean auto-deploys it — so this is the last gate before a
-# change reaches clients at https://nutrition-mcp.com/mcp.
+# Runs on every pull request and on every push to main. In this fork merging to
+# main deploys nothing — deploying is a manual step (see CLAUDE.md → Deploying)
+# — so this is the last automated gate before a change lands on main.
 #
 # The format check keeps the tree prettier-clean, which is what makes
 # `bun run format` safe to run: it only ever touches files you actually edited.
