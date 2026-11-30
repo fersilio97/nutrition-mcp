@@ -44,7 +44,7 @@ jobs:
             pull-requests: write
             issues: write
             id-token: write
-            actions: read # lets Claude read CI results on PRs
+            actions: write # read CI results on PRs; dispatch CI for the PRs it opens
         env:
             GH_TOKEN: ${{ github.token }}
             ISSUE: ${{ github.event.issue.number }}
@@ -75,23 +75,26 @@ jobs:
                       --allowedTools "Bash(bun install),Bash(bun test:*),Bash(bun run verify),Bash(bun run format),Bash(bun run format:check),Bash(bun run typecheck),Bash(bun run gen:all),Bash(bun run gen:pages)"
                       --append-system-prompt "Before changing anything, read AUTONOMY.md and follow it exactly. Run `bun run verify` before you finish and report its result. If the task needs a decision AUTONOMY.md reserves for the human, stop and ask in your comment instead of guessing."
 
-            # Opened with the Claude App token, not GITHUB_TOKEN: a PR opened by
-            # GITHUB_TOKEN does not trigger CI, and auto-merge waits on CI.
-            - name: Open pull request
+            # Uses GITHUB_TOKEN: the Claude App token in the action's outputs is
+            # already revoked when the action returns ("Bad credentials"). A PR
+            # opened by GITHUB_TOKEN does not fire `pull_request`, so CI is
+            # dispatched explicitly; automerge.yml then picks up its result.
+            - name: Open pull request and start CI
               if: github.event_name == 'issues' && success() && steps.claude.outputs.branch_name != ''
               env:
-                  GH_TOKEN: ${{ steps.claude.outputs.github_token }}
                   BRANCH: ${{ steps.claude.outputs.branch_name }}
                   TITLE: ${{ github.event.issue.title }}
               run: |
-                  ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$BRANCH" -q .ahead_by 2>/dev/null || echo 0)
-                  if [ "${ahead:-0}" -gt 0 ]; then
-                    gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
-                      --title "$TITLE" --label autonomous \
-                      --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop. Auto-merges when CI is green unless it touches a protected path (see AUTONOMY.md) or carries the \`hold\` label."
-                  else
+                  set -euo pipefail
+                  ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$BRANCH" --jq .ahead_by)
+                  if [ "$ahead" -eq 0 ]; then
                     echo "No commits on $BRANCH: nothing to open."
+                    exit 0
                   fi
+                  gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+                    --title "$TITLE" --label autonomous \
+                    --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop. Auto-merges when CI is green unless it touches a protected path (see AUTONOMY.md) or carries the \`hold\` label."
+                  gh workflow run CI --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
 
             - name: Mark issue ready for review
               if: github.event_name == 'issues' && success()
