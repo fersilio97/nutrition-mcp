@@ -78,6 +78,7 @@ import {
     LoomUnavailableError,
     loomApi,
     loomConfigFor,
+    loomPlanForDay,
     type LoomApi,
 } from "./loom-client.js";
 import {
@@ -1883,6 +1884,40 @@ function loomError(
     };
 }
 
+/** Today's planned meals from Loom; `{enabled:false}` (200) when off. */
+export async function loomPlanFromDashboard(
+    userId: string,
+    date: string,
+    fetchImpl: typeof fetch = fetch,
+): Promise<LoomReply> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
+        return {
+            status: 400,
+            json: {
+                error: "invalid_request",
+                error_description: "date must be YYYY-MM-DD.",
+            },
+        };
+    try {
+        const plan = await loomPlanForDay(
+            loomConfigFor(userId),
+            date,
+            fetchImpl,
+        );
+        return { status: 200, json: plan };
+    } catch (e) {
+        if (e instanceof LoomUnavailableError)
+            return {
+                status: 502,
+                json: {
+                    error: "loom_unavailable",
+                    error_description: e.message,
+                },
+            };
+        throw e;
+    }
+}
+
 export function loomFoodsFromDashboard(
     userId: string,
     q: string,
@@ -2906,6 +2941,13 @@ export function createDashboardRouter(): Hono {
     dash.get("/api/dashboard/loom", authenticateBearer, (c) =>
         c.json({ enabled: loomConfigFor(c.get("userId") as string) != null }),
     );
+    dash.get("/api/dashboard/loom/plan", authenticateBearer, async (c) => {
+        const res = await loomPlanFromDashboard(
+            c.get("userId") as string,
+            c.req.query("date") ?? "",
+        );
+        return c.json(res.json, res.status);
+    });
     dash.get("/api/dashboard/loom/foods", authenticateBearer, async (c) => {
         const res = await loomFoodsFromDashboard(
             c.get("userId") as string,

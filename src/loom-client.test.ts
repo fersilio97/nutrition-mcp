@@ -4,6 +4,8 @@ import {
     formatCooks,
     loomApi,
     loomConfigFor,
+    loomPlanForDay,
+    LoomUnavailableError,
     resolveLoomItems,
     type LoomApi,
     type LoomCookRef,
@@ -458,5 +460,119 @@ describe("cooks (batch cooking lookback)", () => {
             "http://loom.test/v1/workspaces/ws1/cooks/recent?q=carne%20guisada&days=7",
         );
         expect(await api.cook("zzz")).toBeNull();
+    });
+});
+
+describe("loomPlanForDay", () => {
+    const cfg = loomConfigFor("u-fer", env)!;
+    const reply = (status: number, body: unknown) =>
+        (async () =>
+            new Response(JSON.stringify(body), {
+                status,
+            })) as unknown as typeof fetch;
+
+    test("off: no config means no fetch", async () => {
+        let calls = 0;
+        const f = (async () => {
+            calls++;
+            return new Response("{}");
+        }) as unknown as typeof fetch;
+        expect(await loomPlanForDay(null, "2026-11-30", f)).toEqual({
+            enabled: false,
+        });
+        expect(calls).toBe(0);
+    });
+
+    test("success: normalises slots and sends the day and token", async () => {
+        let url = "";
+        let auth = "";
+        const f = (async (u: string, init: RequestInit) => {
+            url = u;
+            auth = (init.headers as Record<string, string>).Authorization!;
+            return new Response(
+                JSON.stringify({
+                    slots: [
+                        {
+                            meal: "lunch",
+                            title: "Lentejas",
+                            servings: 2,
+                            status: "planned",
+                            recipe_slug: "lentejas",
+                        },
+                        {
+                            meal: "dinner",
+                            title: "Tortilla",
+                            servings: null,
+                            status: "changed",
+                            recipe_slug: "tortilla",
+                        },
+                        {
+                            meal: "snack",
+                            title: "Eaten",
+                            status: "eaten",
+                            recipe_slug: "x",
+                        },
+                        {
+                            meal: "snack",
+                            title: "Skipped",
+                            status: "skipped",
+                            recipe_slug: "y",
+                        },
+                        { meal: "breakfast", title: "Out", status: "planned" },
+                    ],
+                }),
+            );
+        }) as unknown as typeof fetch;
+        expect(await loomPlanForDay(cfg, "2026-11-30", f)).toEqual({
+            enabled: true,
+            entries: [
+                {
+                    recipe_slug: "lentejas",
+                    name: "Lentejas",
+                    servings: 2,
+                    meal_type: "lunch",
+                },
+                {
+                    recipe_slug: "tortilla",
+                    name: "Tortilla",
+                    servings: 1,
+                    meal_type: "dinner",
+                },
+            ],
+        });
+        expect(url).toBe(
+            "http://loom.test/v1/workspaces/ws1/slots?from=2026-11-30&to=2026-11-30",
+        );
+        expect(auth).toBe("Bearer loom_x");
+    });
+
+    test("an empty day and a module that is off are both no plan", async () => {
+        expect(
+            await loomPlanForDay(cfg, "2026-11-30", reply(200, { slots: [] })),
+        ).toEqual({ enabled: true, entries: [] });
+        expect(
+            await loomPlanForDay(
+                cfg,
+                "2026-11-30",
+                reply(404, { error: "module_off", module: "meal_plan" }),
+            ),
+        ).toEqual({ enabled: true, entries: [] });
+    });
+
+    test("malformed payloads and Loom errors are unavailable", async () => {
+        for (const f of [
+            reply(200, { nope: 1 }),
+            reply(200, { slots: "x" }),
+            reply(200, null),
+            reply(404, { error: "not_found" }),
+            reply(403, { error: "forbidden" }),
+            reply(500, {}),
+            (async () => {
+                throw new Error("boom");
+            }) as unknown as typeof fetch,
+        ])
+            await expect(
+                loomPlanForDay(cfg, "2026-11-30", f),
+            ).rejects.toBeInstanceOf(LoomUnavailableError);
     });
 });
