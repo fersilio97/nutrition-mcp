@@ -88,6 +88,13 @@ contradictory, do not write code: reply with proposed criteria and stop.
   tool set", for the places a tool count lives).
 - Regenerating `public/` pages with `bun run gen:all`.
 
+## Cannot be done from a run
+
+The Claude GitHub App cannot push changes to `.github/workflows/` (GitHub
+requires a `workflows` permission it does not have). For such issues, make the
+change locally, run the verify command, and put the exact diff in your comment
+so the owner can apply it; the issue is then labelled `👤 needs-you`.
+
 ## Stop and ask in your comment instead
 
 - Anything under `supabase/migrations/`, or any schema change. If a migration is
