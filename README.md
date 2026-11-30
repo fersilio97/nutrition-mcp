@@ -198,7 +198,7 @@ bun run typecheck        # typecheck src/
 bun run verify           # gen:all + format:check + typecheck + bun test (same as CI)
 ```
 
-CI runs `format:check` and `typecheck` on every PR; `typecheck` is scoped to `src/`, so a type error in a test file or under `scripts/` won't be caught by it.
+CI runs `gen:all`, `format:check`, `typecheck` and `bun test` on every PR; `typecheck` is scoped to `src/`, so a type error in a test file or under `scripts/` won't be caught by it.
 
 For in-chat widget development (`public/widgets/`), `bun run harness` starts a local host simulator so you can test widgets without a real MCP client.
 
