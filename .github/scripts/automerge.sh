@@ -35,3 +35,11 @@ fi
 
 gh pr merge "$pr" --repo "$R" --merge --delete-branch
 echo "Merged #$pr"
+
+# GitHub skips closing keywords (`Closes #N`) when the PR was both opened and
+# merged by GITHUB_TOKEN, so close the linked issues explicitly.
+for issue in $(gh pr view "$pr" --repo "$R" --json closingIssuesReferences -q '.closingIssuesReferences[].number'); do
+  if [ "$(gh issue view "$issue" --repo "$R" --json state -q .state)" = "OPEN" ]; then
+    gh issue close "$issue" --repo "$R" --reason completed --comment "Done in #$pr."
+  fi
+done
