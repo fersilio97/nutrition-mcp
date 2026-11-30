@@ -40,7 +40,7 @@ contradictory, do not write code: reply with proposed criteria and stop.
 ## Before you finish
 
 1. `bun run verify` passes. It runs `gen:all`, `format:check`, `typecheck` and
-   `bun test`, the same as CI.
+   `bun test`, the same as CI. It is also listed in CLAUDE.md → Commands.
 2. Your reply lists what changed, the verify result, and anything you were unsure of.
 3. Keep the diff to what the issue asks for. Put unrelated findings in your
    reply as suggestions, not in the diff.
