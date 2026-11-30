@@ -82,6 +82,9 @@ import type {
 } from "./supabase.js";
 import { dateInTz, formatLocalDateTime, weekdayInTz } from "./tz.js";
 import { getWidgetHtml } from "./widgets.js";
+import { TOOLS, TOOLS_COPY } from "./copy/tools.js";
+import { CHROME_COPY } from "./copy/chrome.js";
+import { SITE_LOCALES } from "./routes.js";
 
 function meal(over: Partial<Meal> = {}): Meal {
     return {
@@ -6066,5 +6069,76 @@ describe("saved recipes are discoverable", () => {
             {},
         );
         expect(missing.status).toBe(404);
+    });
+});
+
+// Drift guard: the tool count and server version are hand-typed in many
+// places (see CLAUDE.md, "Registered tool set"). Kept in this file because
+// registering the tools needs the ./supabase.js mock window above.
+describe("tool count and server version stay consistent", () => {
+    const hasNumber = (text: string, n: number) =>
+        new RegExp(`(?<!\\d)${n}(?!\\d)`).test(text);
+
+    async function registeredNames(): Promise<string[]> {
+        const server = new McpServer(
+            { name: "nutrition-mcp-test", version: "0.0.0" },
+            { capabilities: { tools: {}, resources: {} } },
+        );
+        registerTools(server, "u1", true, null);
+        const [clientTransport, serverTransport] =
+            InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "test-client", version: "0.0.0" });
+        await Promise.all([
+            server.connect(serverTransport),
+            client.connect(clientTransport),
+        ]);
+        try {
+            const names: string[] = [];
+            let cursor: string | undefined;
+            do {
+                const page = await client.listTools({ cursor });
+                names.push(...page.tools.map((t) => t.name));
+                cursor = page.nextCursor;
+            } while (cursor);
+            return names;
+        } finally {
+            await client.close();
+            await server.close();
+        }
+    }
+
+    test("registered tools match TOOLS in src/copy/tools.ts", async () => {
+        const names = await registeredNames();
+        const expected = TOOLS.map((t) => t.name);
+        expect(names.length).toBe(TOOLS.length);
+        expect(new Set(names)).toEqual(new Set(expected));
+    });
+
+    test("countBold and toolsSmall name the count in every locale", () => {
+        const n = TOOLS.length;
+        for (const locale of SITE_LOCALES) {
+            const tools = TOOLS_COPY[locale];
+            const chrome = CHROME_COPY[locale];
+            expect(tools, `tools copy for ${locale}`).toBeDefined();
+            expect(chrome, `chrome copy for ${locale}`).toBeDefined();
+            expect(
+                hasNumber(tools!.hero.countBold, n),
+                `countBold (${locale}): ${tools!.hero.countBold}`,
+            ).toBe(true);
+            expect(
+                hasNumber(chrome!.menu.toolsSmall, n),
+                `toolsSmall (${locale}): ${chrome!.menu.toolsSmall}`,
+            ).toBe(true);
+        }
+    });
+
+    test("package.json, server.json and the McpServer share one version", async () => {
+        const pkg = await Bun.file("package.json").json();
+        const registry = await Bun.file("server.json").json();
+        const src = await Bun.file("src/mcp.ts").text();
+        const m = /new McpServer\(\s*\{[^}]*?version:\s*"([^"]+)"/s.exec(src);
+        expect(m, "McpServer version literal in src/mcp.ts").not.toBeNull();
+        expect(registry.version).toBe(pkg.version);
+        expect(m![1]).toBe(pkg.version);
     });
 });
