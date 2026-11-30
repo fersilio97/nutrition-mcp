@@ -8,7 +8,10 @@ COPY . .
 # domain -- depersonalize only rewrites the OUTPUT. Running it locally is
 # therefore not enough: this build step would put the tracking straight back.
 # Chained here so the image can never serve upstream's analytics.
-RUN bun run gen:all && bun run depersonalize
+ARG SITE_DOMAIN=""
+ARG CONTACT_EMAIL=""
+RUN export SITE_DOMAIN="$SITE_DOMAIN" CONTACT_EMAIL="$CONTACT_EMAIL" \
+    && bun run gen:all && bun run depersonalize
 USER bun
 EXPOSE 8080
 # --smol runs Bun's GC more aggressively and grows the heap more slowly,

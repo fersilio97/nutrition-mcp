@@ -3,7 +3,12 @@
 # to back up here, and `docker compose up -d --build` is the whole update.
 services:
     nutrition-mcp:
-        build: .
+        build:
+            context: .
+            # Read from .env (compose substitution); unset keeps the placeholders.
+            args:
+                SITE_DOMAIN: ${SITE_DOMAIN:-}
+                CONTACT_EMAIL: ${CONTACT_EMAIL:-}
         env_file: .env
         environment:
             # Inside the container 0.0.0.0 is required for Docker's port mapping to
