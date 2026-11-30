@@ -29,6 +29,13 @@ case ",$labels," in *,autonomous,*) ;; *) echo "Not an autonomous PR"; exit 0;; 
 case ",$labels," in *,hold,*) echo "On hold"; exit 0;; esac
 
 blocked=$(gh pr diff "$pr" --repo "$R" --name-only | grep -E "$PROTECTED" || true)
+# A PR must not weaken the checks that judge it: deleting or renaming away a
+# test file needs the owner, whatever the path.
+TESTS='(^|/)(tests?/|__tests__/)|\.test\.[a-z]+$|(^|/)test_[^/]*\.py$|_test\.py$|(^|/)conftest\.py$'
+removed=$(gh api "repos/$R/pulls/$pr/files" --paginate \
+  -q '.[] | select(.status == "removed" or .status == "renamed") | .previous_filename // .filename' \
+  | grep -E "$TESTS" || true)
+[ -z "$removed" ] || blocked=$(printf '%s\n%s (test removed)' "$blocked" "$removed" | sed '/^$/d')
 if [ -n "$blocked" ]; then
   gh pr edit "$pr" --repo "$R" --add-label "👤 needs-you"
   gh pr comment "$pr" --repo "$R" --body "Not auto-merging: touches protected paths, needs a human review."$'\n\n'"$(echo "$blocked" | sed 's/^/- `/; s/$/`/')"

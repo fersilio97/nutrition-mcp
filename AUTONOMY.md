@@ -75,6 +75,11 @@ Everything else is **needs_you**, in particular:
 When unsure, choose needs_you. Priority: `p0` broken for users or data at risk,
 `p1` wrong or slow but working, `p2` everything else.
 
+**Proposals** (`proposal` label, from the strategist): judge only the first
+step in their acceptance criteria. It is auto when that step alone meets the
+rules above and commits the owner to no pricing, product-direction, data-model
+or naming choice. Retro proposals change the loop's own rules and always wait.
+
 ## Definition of Ready
 
 Work an issue only if it has acceptance criteria. If they are missing or
