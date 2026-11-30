@@ -23,7 +23,8 @@ jobs:
             !contains(github.event.issue.labels.*.name, 'ready') &&
             !contains(github.event.issue.labels.*.name, 'in-progress') &&
             !contains(github.event.issue.labels.*.name, '👤 needs-you') &&
-            !contains(github.event.issue.labels.*.name, 'blocked')
+            !contains(github.event.issue.labels.*.name, 'blocked') &&
+            !contains(github.event.issue.labels.*.name, 'digest')
         runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         timeout-minutes: 15
         permissions:
