@@ -1,0 +1,108 @@
+# Weekly strategist: where the code scout looks for defects, this one thinks
+# about direction, one area per run, rotating:
+#   data-model · commercialization · integration · deploy-ops · product
+# It files at most 2 proposals labelled `proposal` + `source:strategist`.
+# Triage forces every `proposal` to `👤 needs-you` (enforced in triage.yml's
+# bash step, not by the model): proposals never start on their own. Swapping
+# the label for `ready` approves the proposal's "first step".
+# Schedule from .github/autonomy.env (STRATEGY_ENABLED, STRATEGY_DAYS).
+
+name: Strategist
+
+on:
+    schedule:
+        - cron: "0 10 * * *" # daily check; acts only on STRATEGY_DAYS
+    workflow_dispatch:
+        inputs:
+            area:
+                description: "data-model | commercialization | integration | deploy-ops | product (empty = rotation)"
+                required: false
+
+env:
+    MAX_NEW: 2
+    MAX_OPEN: 4 # open proposals from the strategist
+
+jobs:
+    strategist:
+        if: vars.AUTONOMY_PAUSED != 'true'
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
+        timeout-minutes: 40
+        permissions:
+            contents: read
+            issues: read
+            id-token: write
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 100
+                  persist-credentials: false
+
+            - name: Load config
+              id: cfg
+              run: bash .github/scripts/config.sh
+
+            - name: Guards
+              id: guard
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  HAS_PAT: ${{ secrets.LOOP_PAT != '' }}
+                  AREA_IN: ${{ inputs.area }}
+                  ENABLED: ${{ steps.cfg.outputs.strategy_enabled }}
+                  TODAY: ${{ steps.cfg.outputs.strategy_today }}
+                  MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+              run: |
+                  set -euo pipefail
+                  R="$GITHUB_REPOSITORY"
+                  stop() { echo "Skipping: $1"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+                  [ "$ENABLED" = "true" ] || stop "STRATEGY_ENABLED is not true"
+                  [ "$MANUAL" = "true" ] || [ "$TODAY" = "true" ] || stop "not a strategy day (STRATEGY_DAYS)"
+                  [ "$HAS_PAT" = "true" ] || stop "LOOP_PAT secret is not set"
+                  open=$(gh issue list --repo "$R" --label source:strategist --state open --limit 100 --json number -q length)
+                  [ "$open" -lt "$MAX_OPEN" ] || stop "$open strategist proposals still open"
+
+                  areas=(data-model commercialization integration deploy-ops product)
+                  week=$(( $(date -u +%V | sed 's/^0*//') ))
+                  area="${AREA_IN:-${areas[$(( week % 5 ))]}}"
+                  echo "area=$area" >> "$GITHUB_OUTPUT"
+                  echo "new=$(( MAX_NEW < MAX_OPEN - open ? MAX_NEW : MAX_OPEN - open ))" >> "$GITHUB_OUTPUT"
+
+                  mkdir -p "$RUNNER_TEMP/scout"
+                  gh issue list --repo "$R" --state all --limit 300 --json number,title,state \
+                    -q '.[] | "#\(.number) [\(.state)] \(.title)"' > "$RUNNER_TEMP/scout/existing-issues.txt"
+                  cp "$RUNNER_TEMP/scout/existing-issues.txt" existing-issues.txt
+                  echo "go=true" >> "$GITHUB_OUTPUT"
+
+            - name: Think
+              id: think
+              if: steps.guard.outputs.go == 'true'
+              uses: anthropics/claude-code-action@v1
+              with:
+                  claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  prompt: |
+                      You are the strategist for ${{ github.repository }}. This week's area: **${{ steps.guard.outputs.area }}**.
+                      Propose at most ${{ steps.guard.outputs.new }} well-argued changes in that area. Do not change any file; only return the structured result.
+
+                      Read first: CLAUDE.md (or AGENTS.md / README.md), AUTONOMY.md (its "Context" section describes this project, its users and its sibling apps), LICENSE, recent history (`git log`), and existing-issues.txt (never repeat an open or closed issue).
+
+                      Areas:
+                      - data-model: schema, migrations, data ownership between apps, what should be stored or derived, retention, integrity gaps. Point at the tables and code.
+                      - commercialization: who would pay, for what, pricing shape, what must exist first (auth, billing, multi-tenancy, privacy/terms), and legal constraints (respect LICENSE and upstream ownership noted in AUTONOMY.md).
+                      - integration: how this app should exchange data with the sibling apps (APIs, shared IDs, events), removing duplicate data entry.
+                      - deploy-ops: build, deploy, rollback, monitoring, backups, secrets, cost; what is manual today that should not be.
+                      - product: the highest-value user-facing gap, grounded in what the code actually does today.
+
+                      Every proposal needs: the problem or opportunity with evidence from this repo (paths, lines, commands), the proposal, options with trade-offs, risks, and a small, mechanically checkable FIRST STEP that could be implemented on its own if the owner approves. Write acceptance_criteria for that first step only, ending with "`${{ steps.cfg.outputs.verify_cmd }}` passes".
+                      Be concrete and honest: zero proposals is better than generic advice.
+                  claude_args: |
+                      --max-turns 60
+                      --allowedTools "Read,Grep,Glob,Bash(git log:*),Bash(git blame:*),Bash(git show:*)"
+                      --json-schema '{"type":"object","properties":{"findings":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"kind":{"type":"string","enum":["data-model","commercialization","integration","deploy-ops","product"]},"body":{"type":"string"},"evidence":{"type":"string"},"acceptance_criteria":{"type":"string"}},"required":["title","kind","body","evidence","acceptance_criteria"]}}},"required":["findings"]}'
+
+            - name: File proposals
+              if: steps.guard.outputs.go == 'true'
+              env:
+                  GH_TOKEN: ${{ secrets.LOOP_PAT }}
+                  OUT: ${{ steps.think.outputs.structured_output }}
+                  NEW: ${{ steps.guard.outputs.new }}
+              run: bash .github/scripts/file-findings.sh "proposal,source:strategist" "weekly strategist"

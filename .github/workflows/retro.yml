@@ -1,0 +1,107 @@
+# Weekly retro: the loop reviewing itself. A plain step gathers the last 7
+# days (autonomous PRs merged or left for review, blocked issues, issues closed
+# as not planned, triage decisions the owner reversed, the owner's comments);
+# Claude reads that plus AUTONOMY.md and the workflows and proposes concrete
+# rule changes. They are filed as ONE issue labelled `retro` + `proposal`, so
+# triage marks it `👤 needs-you`: the harness never rewrites its own rules
+# without the owner (those files are protected paths anyway).
+# Schedule from .github/autonomy.env (RETRO_ENABLED, RETRO_DAYS).
+
+name: Retro
+
+on:
+    schedule:
+        - cron: "0 11 * * *" # daily check; acts only on RETRO_DAYS
+    workflow_dispatch:
+
+jobs:
+    retro:
+        if: vars.AUTONOMY_PAUSED != 'true'
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
+        timeout-minutes: 30
+        permissions:
+            contents: read
+            issues: read
+            pull-requests: read
+            id-token: write
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 1
+                  persist-credentials: false
+
+            - name: Load config
+              id: cfg
+              run: bash .github/scripts/config.sh
+
+            - name: Gather the week
+              id: gather
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  HAS_PAT: ${{ secrets.LOOP_PAT != '' }}
+                  ENABLED: ${{ steps.cfg.outputs.retro_enabled }}
+                  TODAY: ${{ steps.cfg.outputs.retro_today }}
+                  MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+              run: |
+                  set -euo pipefail
+                  stop() { echo "Skipping: $1"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+                  [ "$ENABLED" = "true" ] || stop "RETRO_ENABLED is not true"
+                  [ "$MANUAL" = "true" ] || [ "$TODAY" = "true" ] || stop "not a retro day (RETRO_DAYS)"
+                  [ "$HAS_PAT" = "true" ] || stop "LOOP_PAT secret is not set"
+                  bash .github/scripts/retro-context.sh > retro-context.md
+                  wc -l retro-context.md
+                  grep -q '^- ' retro-context.md || stop "no autonomous activity this week"
+                  echo "go=true" >> "$GITHUB_OUTPUT"
+
+            - name: Review
+              id: review
+              if: steps.gather.outputs.go == 'true'
+              uses: anthropics/claude-code-action@v1
+              with:
+                  claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  prompt: |
+                      You run the weekly retro of the autonomous development loop in ${{ github.repository }}. Do not change any file; only return the structured result.
+
+                      Read retro-context.md (this week's activity, gathered by a script), then AUTONOMY.md, .github/autonomy.env and the workflows under .github/workflows/ (claude, triage, scout, strategist).
+
+                      Find where the loop wasted effort or got it wrong, for example:
+                      - triage sent to `auto` something that then failed, was blocked, or that the owner reversed; or sent to `👤 needs-you` something the owner simply approved unchanged (rules too strict);
+                      - scout findings closed as not planned or duplicates (bad focus, weak grounding);
+                      - PRs left for review because of protected paths that are safe in practice, or merged ones the owner later fixed;
+                      - instructions Claude ignored or misread.
+
+                      Propose at most 4 concrete changes, each naming the exact file and the text to add, change or remove, the evidence from retro-context.md (issue/PR numbers), and the expected effect. Also return a 3-line summary of the week. If the week shows no problem, return no proposals.
+                  claude_args: |
+                      --max-turns 30
+                      --allowedTools "Read,Grep,Glob"
+                      --json-schema '{"type":"object","properties":{"summary":{"type":"string"},"proposals":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"file":{"type":"string"},"change":{"type":"string"},"evidence":{"type":"string"},"effect":{"type":"string"}},"required":["title","file","change","evidence","effect"]}}},"required":["summary","proposals"]}'
+
+            - name: File retro issue
+              if: steps.gather.outputs.go == 'true'
+              env:
+                  GH_TOKEN: ${{ secrets.LOOP_PAT }}
+                  OUT: ${{ steps.review.outputs.structured_output }}
+              run: |
+                  set -euo pipefail
+                  [ -n "$OUT" ] || { echo "No retro output"; exit 0; }
+                  {
+                    echo "### Week in review"
+                    jq -r '.summary' <<<"$OUT"
+                    echo
+                    echo "### Proposed rule changes"
+                    jq -r 'if (.proposals|length)==0 then "None this week." else (.proposals | to_entries[] | "#### \(.key+1). \(.value.title)\n**File:** `\(.value.file)`\n\n\(.value.change)\n\n**Evidence:** \(.value.evidence)\n\n**Expected effect:** \(.value.effect)\n") end' <<<"$OUT"
+                    echo
+                    echo "### Acceptance criteria"
+                    echo "- [ ] Each approved change above is applied to the named file, and nothing else."
+                    echo "- [ ] \`${{ steps.cfg.outputs.verify_cmd }}\` passes"
+                    echo
+                    echo "_Filed by the weekly retro. Remove the changes you don't want, then swap the label for \`ready\` to apply the rest (protected files: the PR will wait for your review)._"
+                    echo
+                    echo "<details><summary>Data used</summary>"
+                    echo
+                    cat retro-context.md
+                    echo "</details>"
+                  } > retro.md
+                  gh issue create --repo "$GITHUB_REPOSITORY" --title "Retro $(date -u +%F): loop rules review" \
+                    --body-file retro.md --label retro --label proposal

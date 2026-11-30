@@ -26,20 +26,26 @@ jobs:
             github.event.workflow_run.conclusion == 'success' &&
             github.event.workflow_run.event == 'pull_request' &&
             startsWith(github.event.workflow_run.head_branch, 'claude/')
-        runs-on: ubuntu-latest
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         env:
             GH_TOKEN: ${{ github.token }}
+            HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
             BRANCH: ${{ github.event.workflow_run.head_branch }}
             SHA: ${{ github.event.workflow_run.head_sha }}
         steps:
-            - name: Checkout main (trusted merge script)
+            - name: Checkout default branch (trusted merge script)
               uses: actions/checkout@v5
               with:
-                  ref: main
                   fetch-depth: 1
                   persist-credentials: false
 
+            - name: Load config
+              id: cfg
+              run: bash .github/scripts/config.sh
+
             - name: Merge if eligible
+              env:
+                  PROTECTED: ${{ steps.cfg.outputs.protected }}
               run: |
                   set -euo pipefail
                   pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number -q '.[0].number')

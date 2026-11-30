@@ -14,7 +14,9 @@ set -euo pipefail
 pr="$1"
 sha="$2"
 R="$GITHUB_REPOSITORY"
-PROTECTED='^(supabase/|\.github/|AUTONOMY\.md$|CLAUDE\.md$|package\.json$|bun\.lock$|\.env)'
+# From .github/autonomy.env (main's copy), loaded by the calling workflow.
+: "${PROTECTED:?PROTECTED must be set (see .github/autonomy.env)}"
+here="$(cd "$(dirname "$0")" && pwd)"
 
 state=$(gh pr view "$pr" --repo "$R" --json state -q .state)
 [ "$state" = "OPEN" ] || { echo "PR #$pr is $state"; exit 0; }
@@ -30,6 +32,8 @@ blocked=$(gh pr diff "$pr" --repo "$R" --name-only | grep -E "$PROTECTED" || tru
 if [ -n "$blocked" ]; then
   gh pr edit "$pr" --repo "$R" --add-label "👤 needs-you"
   gh pr comment "$pr" --repo "$R" --body "Not auto-merging: touches protected paths, needs a human review."$'\n\n'"$(echo "$blocked" | sed 's/^/- `/; s/$/`/')"
+  title=$(gh pr view "$pr" --repo "$R" --json title -q .title)
+  bash "$here/notify-hub.sh" "Review PR #$pr: $title" "Touches protected paths, so it will not auto-merge." "https://github.com/$R/pull/$pr"
   exit 0
 fi
 

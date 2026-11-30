@@ -4,6 +4,29 @@ Read this before working on an issue labelled `ready` or answering an `@claude`
 comment. `CLAUDE.md` still applies in full; this file only adds the rules for
 running without a human watching.
 
+## Context
+
+Used by the scout and the weekly strategist to ground proposals.
+
+- **This project.** A fork (MIT, upstream author akutishevsky) of an MCP server
+  for personal nutrition tracking, self-hosted by the owner at
+  `nutrition.labucu.com` on a home server. The upstream owns the
+  `nutrition-mcp.com` domain, brand and registry listing; this fork does not.
+  Any commercial proposal must work under that: new name and domain, MIT
+  attribution kept, and no reuse of the upstream's hosted service or brand.
+- **Users today.** The owner and family; the public site and registry listing
+  are the upstream's.
+- **Sibling apps** (same owner, see the cross-repo digest):
+    - `loom` — the household's single food database (recipes, weekly meal plan,
+      preferences; Bun + Supabase). Its outputs include this app, KitchenOwl and
+      Google Calendar. Meals planned in loom are natural input for meal logging here.
+    - `life-hub` — the owner's command center (FastAPI + SQLite + Telegram bot):
+      habits, an agent inbox for approvals, an activity feed, and its own AI team.
+      Agents report there via its Agent API.
+    - `kitchenowl-groceries` — shopping lists and expenses with a Telegram bridge.
+- **Deploy.** Manual, via `deploy-asus` (see CLAUDE.md → Deploying). Merging to
+  `main` deploys nothing.
+
 ## Level: L2
 
 Every new issue goes through triage (`.github/workflows/triage.yml`), which
