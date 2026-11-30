@@ -1,10 +1,10 @@
-# Level L2 of AUTONOMY.md: merge a PR opened by the Claude loop once CI passes.
+# Level L2 of AUTONOMY.md, for commits that reach an autonomous PR after it
+# was opened (for example an `@claude` follow-up pushed with the Claude App
+# token, which does fire CI). The first merge after Claude opens a PR is done
+# by claude.yml itself, since runs started by GITHUB_TOKEN never chain here.
 #
-# Merges only when all of these hold:
-#   - CI succeeded on the PR's latest commit (stale runs are ignored);
-#   - the PR carries `autonomous` and not `hold`;
-#   - no changed file is on the protected list below.
-# Otherwise it labels the PR `needs-review` and says why. Merging to main
+# The eligibility rules live in .github/scripts/automerge.sh, read from `main`
+# (workflow_run always runs the default branch's copy). Merging to main
 # deploys nothing here; deploying stays a separate step (deploy-asus).
 
 name: Auto-merge Claude PRs
@@ -23,36 +23,23 @@ jobs:
     merge:
         if: >-
             github.event.workflow_run.conclusion == 'success' &&
-            (github.event.workflow_run.event == 'pull_request' ||
-             github.event.workflow_run.event == 'workflow_dispatch') &&
+            github.event.workflow_run.event == 'pull_request' &&
             startsWith(github.event.workflow_run.head_branch, 'claude/')
         runs-on: ubuntu-latest
         env:
             GH_TOKEN: ${{ github.token }}
             BRANCH: ${{ github.event.workflow_run.head_branch }}
             SHA: ${{ github.event.workflow_run.head_sha }}
-            PROTECTED: '^(supabase/|\.github/|AUTONOMY\.md$|CLAUDE\.md$|package\.json$|bun\.lock$|\.env)'
         steps:
+            - name: Checkout main (trusted merge script)
+              uses: actions/checkout@v5
+              with:
+                  ref: main
+                  fetch-depth: 1
+
             - name: Merge if eligible
               run: |
                   set -euo pipefail
-                  R="$GITHUB_REPOSITORY"
-                  pr=$(gh pr list --repo "$R" --head "$BRANCH" --state open --json number -q '.[0].number')
+                  pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number -q '.[0].number')
                   [ -n "$pr" ] || { echo "No open PR for $BRANCH"; exit 0; }
-
-                  head=$(gh pr view "$pr" --repo "$R" --json headRefOid -q .headRefOid)
-                  [ "$head" = "$SHA" ] || { echo "CI ran on $SHA, PR head is now $head: wait for the newer run"; exit 0; }
-
-                  labels=$(gh pr view "$pr" --repo "$R" --json labels -q '[.labels[].name]|join(",")')
-                  case ",$labels," in *,autonomous,*) ;; *) echo "Not an autonomous PR"; exit 0;; esac
-                  case ",$labels," in *,hold,*) echo "On hold"; exit 0;; esac
-
-                  blocked=$(gh pr diff "$pr" --repo "$R" --name-only | grep -E "$PROTECTED" || true)
-                  if [ -n "$blocked" ]; then
-                    gh pr edit "$pr" --repo "$R" --add-label needs-review
-                    gh pr comment "$pr" --repo "$R" --body "Not auto-merging: touches protected paths, needs a human review."$'\n\n'"$(echo "$blocked" | sed 's/^/- `/; s/$/`/')"
-                    exit 0
-                  fi
-
-                  gh pr merge "$pr" --repo "$R" --merge --delete-branch
-                  echo "Merged #$pr"
+                  bash .github/scripts/automerge.sh "$pr" "$SHA"

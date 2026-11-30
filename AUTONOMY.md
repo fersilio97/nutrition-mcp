@@ -6,8 +6,9 @@ running without a human watching.
 
 ## Level: L2
 
-Claude works on a branch; the workflow opens the PR (label `autonomous`) and
-`.github/workflows/automerge.yml` merges it once CI is green. It does not merge,
+Claude works on a branch; the workflow opens the PR (label `autonomous`), runs
+`bun run verify` on it and merges it (later commits: once CI is green, via
+`.github/workflows/automerge.yml`; rules in `.github/scripts/automerge.sh`). It does not merge,
 and labels the PR `needs-review` instead, when the diff touches a protected
 path: `supabase/`, `.github/`, `AUTONOMY.md`, `CLAUDE.md`, `package.json`,
 `bun.lock`, `.env*`. The owner can stop any merge with the `hold` label.

@@ -44,7 +44,7 @@ jobs:
             pull-requests: write
             issues: write
             id-token: write
-            actions: write # read CI results on PRs; dispatch CI for the PRs it opens
+            actions: read # lets Claude read CI results on PRs
         env:
             GH_TOKEN: ${{ github.token }}
             ISSUE: ${{ github.event.issue.number }}
@@ -53,6 +53,11 @@ jobs:
               uses: actions/checkout@v5
               with:
                   fetch-depth: 1
+
+            # Taken from the commit under `main` before Claude can touch the
+            # tree, so the merge rules never come from the code they judge.
+            - name: Keep trusted merge script
+              run: cp .github/scripts/automerge.sh "$RUNNER_TEMP/automerge.sh"
 
             - name: Set up Bun
               uses: oven-sh/setup-bun@v2
@@ -75,11 +80,12 @@ jobs:
                       --allowedTools "Bash(bun install),Bash(bun test:*),Bash(bun run verify),Bash(bun run format),Bash(bun run format:check),Bash(bun run typecheck),Bash(bun run gen:all),Bash(bun run gen:pages)"
                       --append-system-prompt "Before changing anything, read AUTONOMY.md and follow it exactly. Run `bun run verify` before you finish and report its result. If the task needs a decision AUTONOMY.md reserves for the human, stop and ask in your comment instead of guessing."
 
-            # Uses GITHUB_TOKEN: the Claude App token in the action's outputs is
-            # already revoked when the action returns ("Bad credentials"). A PR
-            # opened by GITHUB_TOKEN does not fire `pull_request`, so CI is
-            # dispatched explicitly; automerge.yml then picks up its result.
-            - name: Open pull request and start CI
+            # Opened with GITHUB_TOKEN: the Claude App token in the action's
+            # outputs is already revoked when the action returns. Runs started by
+            # GITHUB_TOKEN never chain into other workflows (no CI, no
+            # workflow_run), so this job verifies and merges the PR itself.
+            - name: Open pull request
+              id: pr
               if: github.event_name == 'issues' && success() && steps.claude.outputs.branch_name != ''
               env:
                   BRANCH: ${{ steps.claude.outputs.branch_name }}
@@ -91,14 +97,35 @@ jobs:
                     echo "No commits on $BRANCH: nothing to open."
                     exit 0
                   fi
-                  gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+                  url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
                     --title "$TITLE" --label autonomous \
-                    --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop. Auto-merges when CI is green unless it touches a protected path (see AUTONOMY.md) or carries the \`hold\` label."
-                  gh workflow run CI --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
+                    --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop. Auto-merges once \`bun run verify\` passes on it, unless it touches a protected path (see AUTONOMY.md) or carries the \`hold\` label.")
+                  echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
 
-            - name: Mark issue ready for review
+            # Same checks as CI, on the exact commit that will be merged. No
+            # GitHub token in this step: it runs code from the PR branch.
+            - name: Verify PR branch
+              id: verify
+              if: steps.pr.outputs.number != ''
+              env:
+                  GH_TOKEN: ""
+                  BRANCH: ${{ steps.claude.outputs.branch_name }}
+              run: |
+                  set -euo pipefail
+                  git fetch --depth=1 origin "$BRANCH"
+                  git checkout --detach FETCH_HEAD
+                  echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+                  bun install --frozen-lockfile
+                  bun run verify
+
+            - name: Auto-merge
+              if: steps.pr.outputs.number != ''
+              working-directory: ${{ runner.temp }}
+              run: bash "$RUNNER_TEMP/automerge.sh" "${{ steps.pr.outputs.number }}" "${{ steps.verify.outputs.sha }}"
+
+            - name: Clear issue work labels
               if: github.event_name == 'issues' && success()
-              run: gh issue edit "$ISSUE" --remove-label ready --remove-label in-progress --add-label needs-review
+              run: gh issue edit "$ISSUE" --remove-label ready --remove-label in-progress
 
             - name: Mark issue blocked
               if: github.event_name == 'issues' && failure()
