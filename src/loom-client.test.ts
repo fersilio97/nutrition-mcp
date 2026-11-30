@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
     formatCandidates,
+    formatCooks,
     loomApi,
     loomConfigFor,
     resolveLoomItems,
     type LoomApi,
+    type LoomCookRef,
 } from "./loom-client.js";
-import type { LoomFood, LoomRecipe } from "./loom-food.js";
+import type { LoomCook, LoomFood, LoomRecipe } from "./loom-food.js";
 
 const env = {
     LOOM_URL: "http://loom.test/",
@@ -51,7 +53,64 @@ const yogur: LoomFood = {
     default_amount: "125",
     default_unit: "g",
 };
+// Shaped like Loom's GET /cooks/:id: the lines are what went in the pot that day.
+const stew: LoomCook = {
+    id: "c1",
+    recipe_id: "r2",
+    recipe_slug: "carne-guisada",
+    title: "Carne guisada",
+    servings: "4.00",
+    cooked_on: "2026-11-29",
+    cooked_time: "17:49",
+    status: "done",
+    lines: [
+        {
+            position: 1,
+            name: "aceite",
+            grams: "45",
+            unit: "g",
+            macros_from: "food",
+            kcal: "400",
+            protein_g: "0",
+            carbs_g: "0",
+            fat_g: "45",
+            fiber_g: "0",
+            sugar_g: "0",
+        },
+        {
+            position: 2,
+            name: "ternera",
+            grams: "600",
+            unit: "g",
+            macros_from: "food",
+            kcal: "1200",
+            protein_g: "120",
+            carbs_g: "0",
+            fat_g: "36",
+            fiber_g: "0",
+            sugar_g: "0",
+        },
+    ],
+    derived: {
+        complete: true,
+        per_serving: {
+            kcal: "400",
+            protein_g: "30",
+            carbs_g: "0",
+            fat_g: "20.25",
+            fiber_g: "0",
+            sugar_g: "0",
+        },
+    },
+};
 const fake: LoomApi = {
+    recentCooks: async () => [],
+    cook: async (id) =>
+        id === "c1"
+            ? stew
+            : id === "c-partial"
+              ? { ...stew, id: "c-partial", derived: { complete: false } }
+              : null,
     search: async () => ({ ambiguous: false, candidates: [] }),
     recipe: async (slug) => (slug === recipe.slug ? recipe : null),
     food: async (id) => (id === yogur.id ? yogur : null),
@@ -306,5 +365,98 @@ describe("formatCandidates", () => {
         });
         expect(partial).toContain('No exact Loom match for "yogur"');
         expect(partial).toContain("only if the user confirms");
+    });
+});
+
+describe("cooks (batch cooking lookback)", () => {
+    const ref = (over: Partial<LoomCookRef>): LoomCookRef => ({
+        id: "c1",
+        recipe_slug: "carne-guisada",
+        title: "Carne guisada",
+        cooked_on: "2026-11-29",
+        cooked_time: "17:49",
+        servings: "4.00",
+        complete: true,
+        per_serving: {
+            kcal: "400",
+            protein_g: "30",
+            carbs_g: "0",
+            fat_g: "20.25",
+        },
+        ...over,
+    });
+
+    test("a cook is logged with its own figures, ingredients included", async () => {
+        const r = await resolveLoomItems(fake, [{ cook: "c1", servings: 2 }]);
+        if (!r.ok) throw new Error(r.error);
+        const item = r.items[0]!;
+        expect(item.name).toBe("Carne guisada");
+        expect(item.amount).toBe(2);
+        expect(item.unit).toBe("serving");
+        expect(item.calories).toBeCloseTo(800, 0); // 2 of 4 servings of 1600 kcal
+        expect(item.children?.map((c) => c.name)).toEqual([
+            "aceite",
+            "ternera",
+        ]);
+        expect(item.children?.[0]?.amount).toBeCloseTo(22.5, 1); // half of 45 g of oil
+    });
+
+    test("a cook with ingredients lacking figures points at the recipe", async () => {
+        const r = await resolveLoomItems(fake, [{ cook: "c-partial" }]);
+        expect(r.ok).toBe(false);
+        if (!r.ok) {
+            expect(r.error).toContain("carne-guisada");
+            expect(r.error).toContain("without figures");
+        }
+        const gone = await resolveLoomItems(fake, [{ cook: "nope" }]);
+        expect(gone.ok).toBe(false);
+        const two = await resolveLoomItems(fake, [{ cook: "c1", recipe: "x" }]);
+        expect(two.ok).toBe(false);
+    });
+
+    test("find offers only the newest cook of each dish, saying when", () => {
+        const text = formatCooks(
+            [
+                ref({ id: "new", cooked_on: "2026-11-30" }),
+                ref({ id: "old", cooked_on: "2026-11-27" }),
+                ref({
+                    id: "other",
+                    recipe_slug: "lentejas",
+                    title: "Lentejas",
+                    cooked_on: "2026-11-28",
+                }),
+            ],
+            "2026-11-30",
+        );
+        expect(text).toContain("cook=new");
+        expect(text).not.toContain("cook=old");
+        expect(text).toContain("cooked today (2026-11-30 17:49)");
+        expect(text).toContain("cooked 2 days ago");
+        expect(text).toContain("400 kcal");
+        expect(text).toContain("loom_items {cook: id, servings}");
+        expect(formatCooks([], "2026-11-30")).toBe("");
+        expect(formatCooks([ref({ complete: false })], "2026-11-30")).toContain(
+            "log the recipe instead",
+        );
+    });
+
+    test("the lookback asks Loom for the last 7 days and tolerates an older Loom", async () => {
+        const urls: string[] = [];
+        const api = loomApi(
+            { url: "http://loom.test", workspace: "ws1", token: "t" },
+            (async (url: string) => {
+                urls.push(url);
+                return url.includes("/cooks/recent")
+                    ? new Response(JSON.stringify({ cooks: [{ id: "c1" }] }), {
+                          status: 200,
+                      })
+                    : new Response("{}", { status: 404 });
+            }) as unknown as typeof fetch,
+        );
+        expect(await api.recentCooks("carne guisada")).toHaveLength(1);
+        expect(urls[0]).toBe(
+            "http://loom.test/v1/workspaces/ws1/cooks/recent?q=carne%20guisada&days=7",
+        );
+        expect(await api.cook("zzz")).toBeNull();
     });
 });

@@ -19,6 +19,7 @@ import { checkMealItems } from "./meal-items.js";
 import {
     LoomUnavailableError,
     formatCandidates,
+    formatCooks,
     loomApi,
     loomConfigFor,
     resolveLoomItems,
@@ -1833,6 +1834,12 @@ export function registerTools(
     const loomItemsSchema = z
         .array(
             z.object({
+                cook: z
+                    .string()
+                    .optional()
+                    .describe(
+                        "A batch cooked recently (an id from manage_recipes 'find'): logs `servings` of it with that batch's own figures. Prefer it to `recipe` when the dish was cooked in the last days.",
+                    ),
                 recipe: z
                     .string()
                     .optional()
@@ -1843,7 +1850,7 @@ export function registerTools(
                     .number()
                     .positive()
                     .optional()
-                    .describe("recipe: servings eaten (default 1)."),
+                    .describe("recipe or cook: servings eaten (default 1)."),
                 food: z
                     .string()
                     .optional()
@@ -1873,7 +1880,7 @@ export function registerTools(
             "Foods and recipes from the user's Loom food database. The server looks up each one and computes its figures, so send no nutrients for these. Combine with `items` for anything not in Loom.",
         );
     const LOOM_LOG_MEAL_TEXT = loom
-        ? "\n\nLoom food database: this user's recipes, regular foods and saved meals (a usual combination such as lentejas + pan) live in Loom. Before estimating a homemade dish, a food they eat often or a usual combination, call manage_recipes action 'find' with its name. A match goes in `loom_items` ({recipe: slug, servings}, {food: id, amount, unit} or {meal: id}, which logs every part of a saved meal), and the server computes the figures, ingredients included. If 'find' reports several matches, ask the user which one before logging. Anything with no match (a restaurant plate, a new product) goes in `items` with your own estimate, as usual. Both can be sent in one call."
+        ? "\n\nLoom food database: this user's recipes, regular foods and saved meals (a usual combination such as lentejas + pan) live in Loom. Before estimating a homemade dish, a food they eat often or a usual combination, call manage_recipes action 'find' with its name. A match goes in `loom_items` ({cook: id, servings} for a dish cooked in the last days, {recipe: slug, servings}, {food: id, amount, unit} or {meal: id}, which logs every part of a saved meal), and the server computes the figures, ingredients included. 'find' also lists what was cooked at home recently (batch cooking, leftovers): when the user ate such a dish, even days after cooking it, prefer its {cook: id, servings}, which carries that batch's real figures. If 'find' reports several matches, ask the user which one before logging. Anything with no match (a restaurant plate, a new product) goes in `items` with your own estimate, as usual. Both can be sent in one call."
         : "";
 
     server.registerTool(
@@ -5105,11 +5112,19 @@ export function registerTools(
                             );
                         if (!query) return text("Not searched: give a query.");
                         try {
+                            const api = loomApi(loom);
+                            const found = formatCandidates(
+                                query,
+                                await api.search(query),
+                            );
+                            // Lookback: a dish cooked in the last days (batch
+                            // cooking, leftovers). Never blocks the search.
+                            const cooks = await api
+                                .recentCooks(query)
+                                .catch(() => []);
+                            const tz = await getUserTimezone(userId);
                             return text(
-                                formatCandidates(
-                                    query,
-                                    await loomApi(loom).search(query),
-                                ),
+                                found + formatCooks(cooks, todayInTz(tz)),
                             );
                         } catch (e) {
                             if (e instanceof LoomUnavailableError)

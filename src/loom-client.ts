@@ -12,8 +12,10 @@
  */
 import {
     LoomFoodError,
+    cookAsRecipe,
     itemForFood,
     itemForRecipe,
+    type LoomCook,
     type LoomFood,
     type LoomRecipe,
 } from "./loom-food.js";
@@ -62,7 +64,25 @@ export interface LoomCandidate {
     default_unit?: string | null;
 }
 
+/** A recent cook as GET /cooks/recent returns it (newest first). */
+export interface LoomCookRef {
+    id: string;
+    recipe_slug: string | null;
+    title: string;
+    score?: number | string;
+    cooked_on: string;
+    cooked_time?: string;
+    cooked_at?: string;
+    status?: string;
+    servings?: number | string | null;
+    complete: boolean;
+    per_serving?: Record<string, number | string | null>;
+}
+
 export interface LoomApi {
+    /** Cooks of the dishes matching `q` in the last `days` days, newest first. */
+    recentCooks(q: string, days?: number): Promise<LoomCookRef[]>;
+    cook(id: string): Promise<LoomCook | null>;
     search(
         q: string,
         limit?: number,
@@ -107,6 +127,16 @@ export function loomApi(
         return res.json() as Promise<Record<string, unknown>>;
     };
     return {
+        async recentCooks(q, days = 7) {
+            const body = await get(
+                `/cooks/recent?q=${encodeURIComponent(q)}&days=${days}`,
+            );
+            return (body?.cooks as LoomCookRef[]) ?? [];
+        },
+        async cook(id) {
+            const body = await get(`/cooks/${encodeURIComponent(id)}`);
+            return body ? (body as unknown as LoomCook) : null;
+        },
         async search(q, limit = 8) {
             const body = await get(
                 `/food-search?q=${encodeURIComponent(q)}&limit=${limit}`,
@@ -169,6 +199,8 @@ export function loomApi(
 
 /** One `loom_items` entry from log_meal. */
 export interface LoomItemRef {
+    /** A batch cooked recently (id from manage_recipes 'find'): its own figures, not the recipe's. */
+    cook?: string;
     recipe?: string;
     servings?: number;
     food?: string;
@@ -208,7 +240,14 @@ export async function resolveLoomItems(
         ref: LoomItemRef,
         label: string,
     ): Promise<string | null> => {
-        if (ref.recipe) {
+        if (ref.cook) {
+            const cook = await api.cook(ref.cook);
+            if (!cook)
+                return `${label}: no Loom cook "${ref.cook}". Use manage_recipes action 'find' for the id.`;
+            if (!cook.derived?.complete)
+                return `${label}: the cook of "${cook.title}" has ingredients without figures, so it can't be logged from Loom. ${cook.recipe_slug ? `Log {recipe: "${cook.recipe_slug}"} instead.` : "Estimate it."}`;
+            items.push(itemForRecipe(cookAsRecipe(cook), ref.servings ?? 1));
+        } else if (ref.recipe) {
             const recipe = await api.recipe(ref.recipe);
             if (!recipe)
                 return `${label}: no Loom recipe "${ref.recipe}". Use manage_recipes action 'find' for the slug.`;
@@ -224,12 +263,15 @@ export async function resolveLoomItems(
     for (const [i, ref] of refs.entries()) {
         const label = `loom_items[${i}]`;
         if (
-            (ref.recipe ? 1 : 0) + (ref.food ? 1 : 0) + (ref.meal ? 1 : 0) !==
+            (ref.cook ? 1 : 0) +
+                (ref.recipe ? 1 : 0) +
+                (ref.food ? 1 : 0) +
+                (ref.meal ? 1 : 0) !==
             1
         )
             return {
                 ok: false,
-                error: `${label}: give exactly one of recipe (a slug), food (an id) or meal (an id).`,
+                error: `${label}: give exactly one of cook (an id), recipe (a slug), food (an id) or meal (an id).`,
             };
         try {
             if (ref.meal) {
@@ -316,4 +358,35 @@ export function formatCandidates(
           ? `Loom matches for "${q}" (best first; the first is an exact match):`
           : `No exact Loom match for "${q}"; these only share words with it. Use one only if the user confirms it's the same dish or food; otherwise estimate it and log it with items.`;
     return `${head}\n${lines.join("\n")}\nLog with log_meal loom_items: {recipe: slug, servings}, {food: id, amount, unit} or {meal: id} (a saved meal logs all its parts). A recipe without figures can't be logged from Loom.`;
+}
+
+/** Whole days between a cook's local date and today's (both YYYY-MM-DD). */
+function daysAgo(cookedOn: string, today: string): number {
+    const d = (x: string) => Date.parse(x + "T00:00:00Z");
+    return Math.round((d(today) - d(cookedOn)) / 86400000);
+}
+
+/**
+ * manage_recipes 'find': what was cooked recently. Only the newest cook of
+ * each dish is offered (the usual case is eating the latest batch), with its
+ * own per-serving figures, which beat the base recipe's because they come
+ * from what was actually put in the pot.
+ */
+export function formatCooks(cooks: LoomCookRef[], today: string): string {
+    const newest = new Map<string, LoomCookRef>();
+    for (const c of cooks) {
+        const key = c.recipe_slug ?? c.id;
+        if (!newest.has(key)) newest.set(key, c);
+    }
+    if (!newest.size) return "";
+    const lines = [...newest.values()].map((c) => {
+        const n = daysAgo(c.cooked_on, today);
+        const when = n <= 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`;
+        const p = c.per_serving ?? {};
+        const figures = c.complete
+            ? `${fmt(Number(p.kcal), " kcal")}, P${fmt(Number(p.protein_g))} C${fmt(Number(p.carbs_g))} F${fmt(Number(p.fat_g))} per serving`
+            : "some ingredients have no figures: log the recipe instead";
+        return `- cooked ${when} (${c.cooked_on}${c.cooked_time ? " " + c.cooked_time : ""}): "${c.title}" cook=${c.id}, makes ${c.servings ?? "?"} servings, ${figures}`;
+    });
+    return `\nRecently cooked at home (last 7 days, newest first):\n${lines.join("\n")}\nIf the user ate one of these, prefer log_meal loom_items {cook: id, servings}: it uses the figures of that batch, with that day's changes, and is more precise than the recipe. The newest batch of a dish is the usual one; ask only if the user says otherwise. Say when it was cooked ("the stew from Sunday").`;
 }

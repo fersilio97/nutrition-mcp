@@ -104,6 +104,51 @@ export interface LoomRecipe extends LoomPer100 {
     } | null;
 }
 
+/**
+ * One batch cooked on a given day (Loom's `food.cooks`): a copy of the recipe's
+ * lines with that day's changes (more oil, no onion) and its own figures.
+ */
+export interface LoomCook {
+    id: string;
+    recipe_id?: string | null;
+    recipe_slug?: string | null;
+    title: string;
+    servings?: unknown;
+    cooked_on: string;
+    cooked_time?: string;
+    status?: string;
+    lines: LoomRecipeLine[];
+    derived?: {
+        complete?: boolean;
+        per_serving?: LoomPer100;
+    } | null;
+}
+
+/**
+ * A cook shaped like a recipe, so itemForRecipe logs it the same way: the
+ * item carries the cook's own ingredients as children and the figures are
+ * their sum. A cook with a line lacking figures yields no stored figures,
+ * so itemForRecipe refuses it rather than logging a partial sum.
+ */
+export function cookAsRecipe(cook: LoomCook): LoomRecipe {
+    const complete = cook.derived?.complete === true;
+    const per = complete ? (cook.derived?.per_serving ?? {}) : {};
+    return {
+        ...per,
+        id: cook.recipe_id ?? cook.id,
+        slug: cook.recipe_slug ?? "",
+        title: cook.title,
+        servings: cook.servings,
+        ingredients: cook.lines,
+        macros_source: "ingredients",
+        derived: {
+            complete,
+            servings: cook.servings,
+            per_serving: per,
+        },
+    };
+}
+
 const fromLoom: Record<Nutrient, keyof LoomPer100> = {
     calories: "kcal",
     protein_g: "protein_g",
