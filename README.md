@@ -20,6 +20,7 @@ A remote MCP server for personal nutrition tracking — log meals with calories,
     - [3. Google sign-in (optional)](#3-google-sign-in-optional)
 - [Development](#development)
     - [Testing and quality](#testing-and-quality)
+- [Autonomous development](#autonomous-development)
 - [Connect to Claude.ai](#connect-to-claudeai)
 - [API Endpoints](#api-endpoints)
 - [Deploy](#deploy)
@@ -201,6 +202,19 @@ bun run verify           # gen:all + format:check + typecheck + bun test (same a
 CI runs `gen:all`, `format:check`, `typecheck` and `bun test` on every PR; `typecheck` is scoped to `src/`, so a type error in a test file or under `scripts/` won't be caught by it.
 
 For in-chat widget development (`public/widgets/`), `bun run harness` starts a local host simulator so you can test widgets without a real MCP client.
+
+## Autonomous development
+
+Claude can work on this repo unattended; the rules are in [AUTONOMY.md](AUTONOMY.md).
+
+- **Hand off work:** label an issue `ready` (it needs acceptance criteria). Claude opens a PR labelled `autonomous`.
+- **Give feedback:** comment `@claude …` on an issue or PR.
+- **Auto-merge:** an `autonomous` PR merges by itself once CI is green.
+- **Stop a merge:** add the `hold` label.
+- **`needs-review`:** the PR touches a protected path, so it will not auto-merge and a human must review it. The list is in [AUTONOMY.md](AUTONOMY.md).
+- **`blocked`:** Claude could not finish (for example `bun run verify` kept failing); read its comment on the issue.
+
+Merging to `main` deploys nothing. Deploying is a separate step (see [Deploy](#deploy)).
 
 ## Connect to Claude.ai
 
