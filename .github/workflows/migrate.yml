@@ -1,0 +1,65 @@
+# Applies pending database migrations to production on every push to the
+# default branch, so a merged migration never waits for a human. Runs
+# MIGRATE_CMD from .github/autonomy.env (idempotent: nothing pending = no-op)
+# with the SUPABASE_DB_URL secret (a direct Postgres connection string).
+#
+# Safety comes from the gate, not from here: only additive migrations can be
+# merged (gate.sh), so code already running keeps working after they apply.
+# The pull-based deployer requires this job ("migrate") to have succeeded on a
+# commit before deploying it, so migrations always land before the code.
+# No dumps are uploaded: artifacts of a public repo would expose user data;
+# Supabase's own daily backups cover recovery.
+
+name: Migrate
+
+on:
+    push:
+        branches: [main]
+    workflow_dispatch:
+
+concurrency:
+    group: migrate
+    cancel-in-progress: false
+
+jobs:
+    migrate:
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
+        timeout-minutes: 15
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 2
+                  persist-credentials: false
+
+            - name: Load config
+              id: cfg
+              run: bash .github/scripts/config.sh
+
+            - name: Set up Bun
+              if: steps.cfg.outputs.migrate_cmd != '' && steps.cfg.outputs.setup_bun == 'true'
+              uses: oven-sh/setup-bun@v2
+
+            - name: Apply pending migrations
+              env:
+                  MIGRATE_CMD: ${{ steps.cfg.outputs.migrate_cmd }}
+                  MIGRATIONS: ${{ steps.cfg.outputs.migrations }}
+                  INSTALL_CMD: ${{ steps.cfg.outputs.install_cmd }}
+                  SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "$MIGRATE_CMD" ]; then echo "No MIGRATE_CMD: nothing to do."; exit 0; fi
+                  if [ -z "$SUPABASE_DB_URL" ]; then
+                    # Without the secret, only fail when this push brings a migration:
+                    # then the deployer must not ship code that expects it.
+                    if git diff --name-only HEAD~1 HEAD | grep -qE "$MIGRATIONS"; then
+                      echo "::error::This push adds a migration but the SUPABASE_DB_URL secret is not set; it was not applied."
+                      exit 1
+                    fi
+                    echo "SUPABASE_DB_URL not set and no migration in this push: skipping."
+                    exit 0
+                  fi
+                  bash -c "$INSTALL_CMD"
+                  bash -c "$MIGRATE_CMD"

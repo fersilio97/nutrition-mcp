@@ -33,57 +33,38 @@ Used by the scout and the weekly strategist to ground proposals.
 
 ## Level: L3 (L2 + automatic deploy)
 
-Every new issue goes through triage (`.github/workflows/triage.yml`), which
-either labels it `ready` (work starts by itself) or `👤 needs-you` (the owner
-decides). For `ready` issues Claude works on a branch; the workflow opens the PR
-(label `autonomous`), runs `bun run verify` on it in a read-only job and merges
-it (later commits: once CI is green, via `.github/workflows/automerge.yml`;
-rules in `.github/scripts/automerge.sh`). It does not merge, and labels the PR
-`👤 needs-you` instead, when the diff touches a protected path: `supabase/`,
-`.github/`, `AUTONOMY.md`, `CLAUDE.md`, `package.json`, `bun.lock`, `.env*`.
-The owner can stop any merge with the `hold` label, and everything with the
-repo variable `AUTONOMY_PAUSED=true`. Claude itself never merges, never
-deploys, and never runs `supabase db push`. **Merging to `main` goes live within
-minutes**, so every change must be small, backwards compatible with the data
-already stored, and safe to roll back by reverting one commit.
+The owner leads the product and only makes **business** decisions. Every
+technical decision is made by the loop:
 
-So keep each change small and inside the issue: `bun run verify` is the only
-gate before it lands on `main`.
+- Triage starts work (`ready`), or labels `👤 needs-you` **only** for a business
+  question.
+- Claude implements on a branch; the PR's own CI runs the verify command.
+- `automerge.yml` gates the PR: fixed rules (never `.github/` or secrets, never
+  remove tests, migrations additive only and never edit an applied one), then,
+  for sensitive paths (`PROTECTED` in `.github/autonomy.env`), an independent
+  Claude code + security review. Approve → merge. Problems → sent back to the
+  implementer as `@claude` (at most 2 rounds). Business question → owner.
+- `hold` stops one merge; the repo variable `AUTONOMY_PAUSED=true` stops all.
 
-`👤 needs-you` is the one label that means "the owner has to act". Use it,
-never anything else, for that meaning.
-
-Levels, for reference: `L0` plan only (comment, no code) · `L1` branch + PR link,
-human merges · `L2` auto-merge when CI is green and the diff stays inside the
-allowlist · `L3` L2 plus automatic deploy.
+`👤 needs-you` is the one label that means "the owner has to act".
 
 ## Triage
 
-Decide **auto** only if all of these hold:
+Decide **auto** unless the issue needs a **business decision** it does not
+settle: pricing, charging or plans; what users see or are told (product copy,
+legal text, emails); what personal data is collected, kept or shared with third
+parties; brand or naming; removing or substantially changing a user-facing
+feature; anything with legal or money consequences.
 
-- The result can be checked mechanically: a test that fails before and passes
-  after, a typecheck or format error, dead or duplicated code, a wrong doc
-  statement, a broken link, or a copy fix whose correct text is unambiguous.
-- It fits in one small PR, inside the "Do without asking" areas below.
-- It needs no product, UX, pricing, data-model or naming choice that the issue
-  leaves open.
+Technical uncertainty is **not** a reason for needs_you: schema design,
+migration strategy, libraries, performance trade-offs, refactors, risk. Decide,
+and state the choice in the PR. If the issue is vague, write the acceptance
+criteria yourself from the code and the issue's intent; ask only when the
+intent itself is a business choice. Duplicates are closed. Priority: `p0`
+broken for users or data at risk, `p1` wrong or slow but working, `p2` the rest.
 
-Everything else is **needs_you**, in particular:
-
-- Anything in "Stop and ask" below, or that would touch a protected path.
-- New features or behaviour changes a user would notice, unless the issue
-  spells out the exact behaviour.
-- Performance changes that `bun run verify` cannot measure (no benchmark or
-  test proves the gain).
-- Issues that are vague, contradictory, or bundle several unrelated changes.
-
-When unsure, choose needs_you. Priority: `p0` broken for users or data at risk,
-`p1` wrong or slow but working, `p2` everything else.
-
-**Proposals** (`proposal` label, from the strategist): judge only the first
-step in their acceptance criteria. It is auto when that step alone meets the
-rules above and commits the owner to no pricing, product-direction, data-model
-or naming choice. Retro proposals change the loop's own rules and always wait.
+**Proposals** (`proposal`): judge their first step the same way. Retro
+proposals (changes to these rules) go to the owner.
 
 ## Definition of Ready
 
@@ -100,20 +81,23 @@ contradictory, do not write code: reply with proposed criteria and stop.
 
 ## Cannot be done from a run
 
-The Claude GitHub App cannot push changes to `.github/workflows/` (GitHub
-requires a `workflows` permission it does not have). For such issues, make the
-change locally, run the verify command, and put the exact diff in your comment
-so the owner can apply it; the issue is then labelled `👤 needs-you`.
+The loop never changes `.github/` (the Claude App cannot push workflows, and the
+gate never merges the files that judge it) or secrets. If an issue needs it,
+put the exact diff in your comment.
 
-## Stop and ask in your comment instead
+## Decide yourself, and state the decision in the PR
 
-- Anything under `supabase/migrations/`, or any schema change. If a migration is
-  truly needed, write it as additive only and say so at the top of your reply.
-- Authentication, OAuth, sessions, or the account deletion and data export paths.
-- Deleting user data, or changing what data is stored or sent to third parties.
-- Adding a runtime dependency, or bumping the server version.
-- Secrets or `.env`: never read, print or edit them.
-- Anything where the issue and this file or CLAUDE.md disagree.
+- Schema: additive migrations only (expand/contract): add, backfill, switch
+  readers; never drop, rename or retype, and never edit an applied migration.
+  Old code must keep working after the migration runs.
+- Auth, tokens, permissions: allowed with least privilege and tests; the
+  independent reviewer checks security.
+- New dependencies: only when they clearly pay off.
+- Never read, print or edit secrets or `.env`; never write production data.
+- Stop and ask (a comment, no code) **only** for a business decision as defined
+  in Triage. Everything else: decide.
+- Merging to `main` goes live within minutes (pull-based deployer, after CI and `migrate` pass), so every change must be small, backwards compatible with stored data, and revertable by one commit.
+- Tool count and copy: when a tool is added, removed or renamed, update every place CLAUDE.md → "Registered tool set" lists, in all locales.
 
 ## Before you finish
 

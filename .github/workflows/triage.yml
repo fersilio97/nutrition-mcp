@@ -53,7 +53,7 @@ jobs:
                       1. Read AUTONOMY.md (section "Triage" is the rulebook), then the issue with mcp__github__get_issue.
                       2. Search open AND closed issues for the same problem (mcp__github__search_issues). Only call it a duplicate when it is clearly the same problem.
                       3. Look at the code the issue touches (Read/Grep/Glob) so the decision and criteria are grounded in the real files.
-                      4. Decide `auto` only if every AUTONOMY.md "auto" condition holds; otherwise `needs_you`. For an issue labelled `proposal`, judge only its FIRST STEP (the acceptance criteria): `auto` if that step alone meets the rules and commits the owner to no pricing, product-direction, data-model or naming choice.
+                      4. Decide `auto` unless AUTONOMY.md → Triage says the issue needs a business decision; technical uncertainty is never a reason for `needs_you`. For an issue labelled `proposal`, judge only its FIRST STEP (the acceptance criteria): `auto` unless that step needs a business decision (AUTONOMY.md → Triage).
                       5. acceptance_criteria: if the issue has no usable acceptance criteria, write a short Markdown checklist (`- [ ] …`) that a reviewer could check mechanically, ending with "`${{ steps.cfg.outputs.verify_cmd }}` passes". If it already has good ones, return an empty string.
                       6. note: for needs_you, the exact decision or information the owner must give (short, concrete). For auto, one line on why it is safe. For duplicate, which issue and why.
                   claude_args: |
