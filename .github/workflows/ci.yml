@@ -11,10 +11,6 @@ on:
     pull_request:
     push:
         branches: ["main"]
-    # Dispatched by claude.yml for the PRs it opens: a PR opened with
-    # GITHUB_TOKEN does not fire `pull_request`, so CI is started explicitly
-    # (automerge.yml accepts either event).
-    workflow_dispatch:
 
 jobs:
     check:
