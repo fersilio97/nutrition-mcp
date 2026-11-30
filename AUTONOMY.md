@@ -24,10 +24,14 @@ Used by the scout and the weekly strategist to ground proposals.
       habits, an agent inbox for approvals, an activity feed, and its own AI team.
       Agents report there via its Agent API.
     - `kitchenowl-groceries` — shopping lists and expenses with a Telegram bridge.
-- **Deploy.** Manual, via `deploy-asus` (see CLAUDE.md → Deploying). Merging to
-  `main` deploys nothing.
+- **Deploy.** Automatic (L3): a pull-based deployer on the home server
+  (fersilio97/dev-harness `deploy/pull-deploy.sh`, cron every 5 minutes)
+  deploys each new `main` commit once its CI passed, health-checks
+  `nutrition.labucu.com` and rolls back on failure. It stops and pings the
+  owner when the incoming diff touches `supabase/migrations/` (migrations go
+  first, by hand). See CLAUDE.md → Deploying.
 
-## Level: L2
+## Level: L3 (L2 + automatic deploy)
 
 Every new issue goes through triage (`.github/workflows/triage.yml`), which
 either labels it `ready` (work starts by itself) or `👤 needs-you` (the owner
@@ -39,8 +43,9 @@ rules in `.github/scripts/automerge.sh`). It does not merge, and labels the PR
 `.github/`, `AUTONOMY.md`, `CLAUDE.md`, `package.json`, `bun.lock`, `.env*`.
 The owner can stop any merge with the `hold` label, and everything with the
 repo variable `AUTONOMY_PAUSED=true`. Claude itself never merges, never
-deploys, and never runs `supabase db push`; merging to `main` deploys nothing
-(deploying is `deploy-asus`).
+deploys, and never runs `supabase db push`. **Merging to `main` goes live within
+minutes**, so every change must be small, backwards compatible with the data
+already stored, and safe to roll back by reverting one commit.
 
 So keep each change small and inside the issue: `bun run verify` is the only
 gate before it lands on `main`.

@@ -218,7 +218,7 @@ Claude can work on this repo unattended; the rules are in [AUTONOMY.md](AUTONOMY
 - **Digest:** one pinned issue labelled `digest`, rewritten daily, lists what needs you across all connected repos.
 - **Settings:** `.github/autonomy.env` (commands, tools, protected paths, schedules); runner via the repo variable `AUTONOMY_RUNNER`.
 
-Merging to `main` deploys nothing. Deploying is a separate step (see [Deploy](#deploy)).
+On the maintainer's self-hosted instance, merging to `main` deploys automatically once CI passes (pull-based deployer with health check and rollback; migrations still go first, by hand). Your own deploy is whatever you set up (see [Deploy](#deploy)).
 
 ## Connect to Claude.ai
 
