@@ -15,8 +15,10 @@
  *   - Contact section, footer contact link
  *   - The support email embedded in the bulk-import widget
  *   - Medium / YouTube footer links
- *   - The nutrition-mcp.com domain -> your-domain.com placeholder
- *     (install/MCP URL, canonical/OG tags, sitemap, robots)
+ *   - The nutrition-mcp.com domain -> your-domain.com placeholder, or the
+ *     SITE_DOMAIN env var when set (install/MCP URL, canonical/OG tags,
+ *     sitemap, robots). The terms contact likewise becomes your@email.com,
+ *     or a mailto link to CONTACT_EMAIL when set.
  *   - The "alternative to X" comparison pages under public/alternatives/
  *     (GA, GitHub/contact links, domain)
  *
@@ -36,7 +38,41 @@
 
 import { statSync } from "node:fs";
 
-const PLACEHOLDER_DOMAIN = "your-domain.com";
+/**
+ * SITE_DOMAIN / CONTACT_EMAIL (environment) replace the placeholders so a
+ * deployed fork gets real canonical URLs and a working legal contact. Unset or
+ * empty keeps the placeholders, so the output is unchanged for anyone who
+ * doesn't opt in. Values are validated because they are spliced into HTML and
+ * into a String.replace replacement.
+ */
+const DEFAULT_DOMAIN = "your-domain.com";
+const DEFAULT_EMAIL = "your@email.com";
+
+function envValue(name: string, fallback: string, ok: RegExp): string {
+    const v = process.env[name]?.trim();
+    if (!v) return fallback;
+    if (!ok.test(v)) {
+        console.error(`${name}=${JSON.stringify(v)} is not a valid value.`);
+        process.exit(1);
+    }
+    return v;
+}
+
+const PLACEHOLDER_DOMAIN = envValue(
+    "SITE_DOMAIN",
+    DEFAULT_DOMAIN,
+    /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i,
+);
+const CONTACT_EMAIL = envValue(
+    "CONTACT_EMAIL",
+    DEFAULT_EMAIL,
+    /^[^\s@<>"'&$\\]+@([a-z0-9-]+\.)+[a-z]{2,}$/i,
+);
+/** Plain text by default (as always); a real address becomes a mailto link. */
+const CONTACT_REPLACEMENT =
+    CONTACT_EMAIL === DEFAULT_EMAIL
+        ? DEFAULT_EMAIL
+        : `<a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>`;
 const DRY = process.argv.includes("--dry");
 
 type Rule = {
@@ -297,7 +333,7 @@ const RULES_BY_FILENAME: Record<string, Rule[]> = {
         {
             name: "terms: contact mailto -> placeholder address",
             find: /<a\b[^>]*?href="mailto:anton@nutrition-mcp\.com"[^>]*>anton@nutrition-mcp\.com<\/a\s*>/,
-            replace: "your@email.com",
+            replace: CONTACT_REPLACEMENT,
         },
         // Sweeps the header icon-button GitHub link and the footer/mobile-menu
         // GitHub + Contact links the prose-scoped rules above deliberately
@@ -398,7 +434,7 @@ const JOBS: { path: string; rules: Rule[] }[] = [
             {
                 name: "terms: contact mailto -> placeholder address",
                 find: /<a\b[^>]*?href="mailto:anton@nutrition-mcp\.com"[^>]*>anton@nutrition-mcp\.com<\/a\s*>/,
-                replace: "your@email.com",
+                replace: CONTACT_REPLACEMENT,
             },
             GITHUB_LINKS_RULE,
             MAILTO_RULE,
