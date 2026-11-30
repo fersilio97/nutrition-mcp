@@ -1,0 +1,68 @@
+# Daily cross-repo digest: one issue (label `digest`) in the repo where
+# DIGEST_ENABLED=true, rewritten every day with what needs the owner, what is
+# blocked or in progress, and what merged, across DIGEST_REPOS. No Claude
+# usage. Mirrors a one-line summary to the Life Hub (feed always; inbox only
+# when something needs the owner) if HUB_AGENT_TOKEN is set.
+
+name: Digest
+
+on:
+    schedule:
+        - cron: "0 14 * * *" # 14:00 UTC = morning in US time zones
+    workflow_dispatch:
+
+jobs:
+    digest:
+        if: vars.AUTONOMY_PAUSED != 'true'
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
+        timeout-minutes: 10
+        permissions:
+            contents: read
+            issues: write
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 1
+                  persist-credentials: false
+
+            - name: Load config
+              id: cfg
+              run: bash .github/scripts/config.sh
+
+            - name: Build and publish digest
+              id: digest
+              if: steps.cfg.outputs.digest_enabled == 'true'
+              env:
+                  GH_TOKEN: ${{ secrets.LOOP_PAT || github.token }}
+                  REPOS: ${{ steps.cfg.outputs.digest_repos }}
+              run: |
+                  set -euo pipefail
+                  bash .github/scripts/digest.sh "$REPOS" > digest.md
+                  R="$GITHUB_REPOSITORY"
+                  n=$(gh issue list --repo "$R" --state open --label digest --limit 1 --json number -q '.[0].number // empty')
+                  if [ -n "$n" ]; then
+                    gh issue edit "$n" --repo "$R" --body-file digest.md
+                  else
+                    n=$(gh issue create --repo "$R" --title "📋 Autonomy digest" --body-file digest.md --label digest | sed 's#.*/##')
+                    gh issue pin "$n" --repo "$R" || true
+                  fi
+                  echo "issue=$n" >> "$GITHUB_OUTPUT"
+
+            - name: Mirror to Life Hub
+              if: steps.cfg.outputs.digest_enabled == 'true'
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  NEEDS: ${{ steps.digest.outputs.needs_you }}
+                  MERGED: ${{ steps.digest.outputs.merged }}
+                  ISSUE: ${{ steps.digest.outputs.issue }}
+              run: |
+                  [ -n "$HUB_AGENT_TOKEN" ] || { echo "HUB_AGENT_TOKEN not set: skipping"; exit 0; }
+                  link="https://github.com/$GITHUB_REPOSITORY/issues/$ISSUE"
+                  msg="Autonomy: $MERGED PR(s) merged, $NEEDS item(s) need you"
+                  curl -fsS -m 20 -X POST https://hub.labucu.com/api/agent/events \
+                    -H "Authorization: Bearer $HUB_AGENT_TOKEN" -H 'Content-Type: application/json' \
+                    -d "$(jq -n --arg m "$msg" --arg l "$link" '{source:"autonomy",message:$m,link:$l}')" >/dev/null || true
+                  if [ "${NEEDS:-0}" -gt 0 ]; then
+                    bash .github/scripts/notify-hub.sh "$NEEDS item(s) need you" "See today's digest." "$link"
+                  fi

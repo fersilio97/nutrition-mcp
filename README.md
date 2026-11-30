@@ -214,6 +214,9 @@ Claude can work on this repo unattended; the rules are in [AUTONOMY.md](AUTONOMY
 - **Auto-merge:** an `autonomous` PR merges once `bun run verify` (the same checks as CI) passes on its commit. Later commits (e.g. after an `@claude` comment) merge once CI is green.
 - **Stop a merge:** add the `hold` label. **Stop everything:** set the repo variable `AUTONOMY_PAUSED` to `true`.
 - **`blocked`:** Claude could not finish (for example `bun run verify` kept failing); read its comment on the issue.
+- **Self-improvement:** a nightly scout files grounded bug/performance/test/cleanup/improvement issues (`source:scout`); a weekly strategist files `proposal` issues on data model, commercialization, integration, deploy and product; a weekly retro proposes changes to the loop's own rules (`retro`). Proposals always wait for you.
+- **Digest:** one pinned issue labelled `digest`, rewritten daily, lists what needs you across all connected repos.
+- **Settings:** `.github/autonomy.env` (commands, tools, protected paths, schedules); runner via the repo variable `AUTONOMY_RUNNER`.
 
 Merging to `main` deploys nothing. Deploying is a separate step (see [Deploy](#deploy)).
 

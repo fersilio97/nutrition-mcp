@@ -24,7 +24,7 @@ jobs:
             !contains(github.event.issue.labels.*.name, 'in-progress') &&
             !contains(github.event.issue.labels.*.name, '👤 needs-you') &&
             !contains(github.event.issue.labels.*.name, 'blocked')
-        runs-on: ubuntu-latest
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         timeout-minutes: 15
         permissions:
             contents: read
@@ -36,6 +36,10 @@ jobs:
               with:
                   fetch-depth: 1
                   persist-credentials: false
+
+            - name: Load config
+              id: cfg
+              run: bash .github/scripts/config.sh
 
             - name: Decide
               id: decide
@@ -49,7 +53,7 @@ jobs:
                       2. Search open AND closed issues for the same problem (mcp__github__search_issues). Only call it a duplicate when it is clearly the same problem.
                       3. Look at the code the issue touches (Read/Grep/Glob) so the decision and criteria are grounded in the real files.
                       4. Decide `auto` only if every AUTONOMY.md "auto" condition holds; otherwise `needs_you`.
-                      5. acceptance_criteria: if the issue has no usable acceptance criteria, write a short Markdown checklist (`- [ ] …`) that a reviewer could check mechanically, ending with "`bun run verify` passes". If it already has good ones, return an empty string.
+                      5. acceptance_criteria: if the issue has no usable acceptance criteria, write a short Markdown checklist (`- [ ] …`) that a reviewer could check mechanically, ending with "`${{ steps.cfg.outputs.verify_cmd }}` passes". If it already has good ones, return an empty string.
                       6. note: for needs_you, the exact decision or information the owner must give (short, concrete). For auto, one line on why it is safe. For duplicate, which issue and why.
                   claude_args: |
                       --max-turns 30
@@ -61,8 +65,11 @@ jobs:
             - name: Apply
               env:
                   GH_TOKEN: ${{ secrets.LOOP_PAT || github.token }}
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
                   OUT: ${{ steps.decide.outputs.structured_output }}
                   ISSUE: ${{ github.event.issue.number }}
+                  TITLE: ${{ github.event.issue.title }}
+                  IS_PROPOSAL: ${{ contains(github.event.issue.labels.*.name, 'proposal') }}
               run: |
                   set -euo pipefail
                   R="$GITHUB_REPOSITORY"
@@ -84,6 +91,10 @@ jobs:
                     auto|needs_you) ;;
                     *) echo "No usable triage output: $OUT"; decision=needs_you; note="Triage produced no decision; please look at this one." ;;
                   esac
+                  # Strategy proposals are the owner's call, whatever the model said.
+                  if [ "$IS_PROPOSAL" = "true" ] && [ "$decision" = "auto" ]; then
+                    decision=needs_you; note="Proposal: the owner decides. $note"
+                  fi
 
                   if [ -n "$criteria" ]; then
                     gh issue view "$ISSUE" --repo "$R" --json body -q .body > body.md
@@ -98,4 +109,5 @@ jobs:
                   else
                     gh issue comment "$ISSUE" --repo "$R" --body "Triage: **👤 needs-you** — $note"$'\n\n'"Reply here or edit the issue, then swap the label for \`ready\` to start it."
                     gh issue edit "$ISSUE" --repo "$R" --add-label "👤 needs-you"
+                    bash .github/scripts/notify-hub.sh "#$ISSUE needs you: $TITLE" "$note" "https://github.com/$R/issues/$ISSUE"
                   fi

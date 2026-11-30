@@ -1,15 +1,16 @@
-# Autonomous development loop (see AUTONOMY.md and README → Autonomous development).
+# Autonomous development loop (see AUTONOMY.md). Identical in every connected
+# repo; per-repo settings live in .github/autonomy.env.
 #
 # - An issue labelled `ready` (by triage.yml or by the owner): Claude implements
 #   it on a branch, this workflow opens the PR, verifies it and merges it.
 # - `@claude …` on an issue or PR: Claude answers or pushes more commits.
 #
 # Jobs are split by privilege. `implement` runs Claude; `verify` runs the PR's
-# code with a read-only token and no stored git credentials; only `merge`
-# holds write access, and it runs the merge rules from `main`.
+# code with a read-only token and no stored git credentials, using commands read
+# from main's config; only `merge` holds write access, with rules from main.
 #
-# Triggers only for the repository owner (the owner's PAT counts too): the repo
-# is public and every run spends the owner's Claude subscription.
+# Triggers only for the repository owner (the owner's PAT counts too): every
+# run spends the owner's Claude subscription.
 
 name: Claude
 
@@ -39,7 +40,7 @@ jobs:
               (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
               (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude'))
             )
-        runs-on: ubuntu-latest
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         timeout-minutes: 45
         permissions:
             contents: write
@@ -53,17 +54,35 @@ jobs:
         outputs:
             pr: ${{ steps.pr.outputs.number }}
             branch: ${{ steps.claude.outputs.branch_name }}
+            setup_bun: ${{ steps.cfg.outputs.setup_bun }}
+            setup_python: ${{ steps.cfg.outputs.setup_python }}
+            install_cmd: ${{ steps.cfg.outputs.install_cmd }}
+            verify_cmd: ${{ steps.cfg.outputs.verify_cmd }}
         steps:
             - name: Checkout repository
               uses: actions/checkout@v5
               with:
                   fetch-depth: 1
 
+            # Read before Claude runs, from the default branch this event checked out.
+            - name: Load config
+              id: cfg
+              run: bash .github/scripts/config.sh
+
             - name: Set up Bun
+              if: steps.cfg.outputs.setup_bun == 'true'
               uses: oven-sh/setup-bun@v2
 
+            - name: Set up Python
+              if: steps.cfg.outputs.setup_python != ''
+              uses: actions/setup-python@v5
+              with:
+                  python-version: ${{ steps.cfg.outputs.setup_python }}
+
             - name: Install dependencies
-              run: bun install --frozen-lockfile
+              env:
+                  INSTALL_CMD: ${{ steps.cfg.outputs.install_cmd }}
+              run: bash -c "$INSTALL_CMD"
 
             - name: Mark issue in progress
               if: github.event_name == 'issues'
@@ -77,8 +96,8 @@ jobs:
                   label_trigger: ready
                   claude_args: |
                       --max-turns 80
-                      --allowedTools "Bash(bun install),Bash(bun test:*),Bash(bun run verify),Bash(bun run format),Bash(bun run format:check),Bash(bun run typecheck),Bash(bun run gen:all),Bash(bun run gen:pages)"
-                      --append-system-prompt "Before changing anything, read AUTONOMY.md and follow it exactly. Run `bun run verify` before you finish and report its result. If the task needs a decision AUTONOMY.md reserves for the human, stop and ask in your comment instead of guessing."
+                      --allowedTools "${{ steps.cfg.outputs.allowed_tools }}"
+                      --append-system-prompt "Before changing anything, read AUTONOMY.md and follow it exactly. Run `${{ steps.cfg.outputs.verify_cmd }}` before you finish and report its result. If the task needs a decision AUTONOMY.md reserves for the human, stop and ask in your comment instead of guessing."
 
             # The owner's PAT when present: its events trigger CI and other
             # workflows, and closing keywords apply. GITHUB_TOKEN works too, but
@@ -91,24 +110,27 @@ jobs:
                   GH_TOKEN: ${{ secrets.LOOP_PAT || github.token }}
                   BRANCH: ${{ steps.claude.outputs.branch_name }}
                   TITLE: ${{ github.event.issue.title }}
+                  VERIFY_CMD: ${{ steps.cfg.outputs.verify_cmd }}
               run: |
                   set -euo pipefail
-                  ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$BRANCH" --jq .ahead_by)
+                  base=$(gh repo view "$GITHUB_REPOSITORY" --json defaultBranchRef -q .defaultBranchRef.name)
+                  ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$BRANCH" --jq .ahead_by)
                   if [ "$ahead" -eq 0 ]; then
                     echo "No commits on $BRANCH: nothing to open."
                     exit 0
                   fi
-                  url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+                  url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$base" --head "$BRANCH" \
                     --title "$TITLE" --label autonomous \
-                    --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop. Auto-merges once \`bun run verify\` passes on it, unless it touches a protected path (see AUTONOMY.md) or carries the \`hold\` label.")
+                    --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop. Auto-merges once \`$VERIFY_CMD\` passes on it, unless it touches a protected path (see AUTONOMY.md) or carries the \`hold\` label.")
                   echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
 
     # Runs the PR's code, so it gets a read-only token and does not keep it in
-    # .git/config: nothing it runs can push or merge.
+    # .git/config: nothing it runs can push or merge. Its commands come from
+    # main's config (via `implement`), not from the branch under test.
     verify:
         needs: implement
         if: needs.implement.outputs.pr != ''
-        runs-on: ubuntu-latest
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         timeout-minutes: 20
         permissions:
             contents: read
@@ -127,16 +149,26 @@ jobs:
               run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
             - name: Set up Bun
+              if: needs.implement.outputs.setup_bun == 'true'
               uses: oven-sh/setup-bun@v2
 
+            - name: Set up Python
+              if: needs.implement.outputs.setup_python != ''
+              uses: actions/setup-python@v5
+              with:
+                  python-version: ${{ needs.implement.outputs.setup_python }}
+
             - name: Verify (same checks as CI)
+              env:
+                  INSTALL_CMD: ${{ needs.implement.outputs.install_cmd }}
+                  VERIFY_CMD: ${{ needs.implement.outputs.verify_cmd }}
               run: |
-                  bun install --frozen-lockfile
-                  bun run verify
+                  bash -c "$INSTALL_CMD"
+                  bash -c "$VERIFY_CMD"
 
     merge:
         needs: [implement, verify]
-        runs-on: ubuntu-latest
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         timeout-minutes: 5
         permissions:
             contents: write
@@ -144,40 +176,57 @@ jobs:
             issues: write
         env:
             GH_TOKEN: ${{ github.token }}
+            HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
         steps:
-            - name: Checkout main (trusted merge rules)
+            - name: Checkout default branch (trusted merge rules)
               uses: actions/checkout@v5
               with:
-                  ref: main
                   fetch-depth: 1
                   persist-credentials: false
 
+            - name: Load config
+              id: cfg
+              run: bash .github/scripts/config.sh
+
             - name: Merge if eligible
+              env:
+                  PROTECTED: ${{ steps.cfg.outputs.protected }}
               run: bash .github/scripts/automerge.sh "${{ needs.implement.outputs.pr }}" "${{ needs.verify.outputs.sha }}"
 
     # Issue bookkeeping for `ready` runs, whatever happened above.
     report:
         needs: [implement, verify, merge]
         if: always() && github.event_name == 'issues' && needs.implement.result != 'skipped'
-        runs-on: ubuntu-latest
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         timeout-minutes: 5
         permissions:
+            contents: read
             issues: write
         env:
             GH_TOKEN: ${{ github.token }}
+            HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
             ISSUE: ${{ github.event.issue.number }}
+            TITLE: ${{ github.event.issue.title }}
             FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
             PR: ${{ needs.implement.outputs.pr }}
         steps:
+            - name: Checkout default branch (scripts)
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 1
+                  persist-credentials: false
+
             - name: Update issue labels
               run: |
                   R="$GITHUB_REPOSITORY"
+                  link="https://github.com/$R/issues/$ISSUE"
                   if [ "$FAILED" = "true" ]; then
                     gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress --add-label blocked
                   elif [ -z "$PR" ]; then
                     # Claude finished without code: per AUTONOMY.md that means it
                     # stopped to ask the owner something (see its comment).
                     gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress --add-label "👤 needs-you"
+                    bash .github/scripts/notify-hub.sh "#$ISSUE needs you: $TITLE" "Claude stopped to ask something; see its comment." "$link"
                   else
                     gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress
                   fi
