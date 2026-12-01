@@ -679,8 +679,10 @@ async function effectiveGoals(
                 86_400_000,
         );
         const span = Math.min(365, Math.max(1, back + 1));
+        // One day's goal never reads the Resting metabolism series, so skip
+        // its 90-day span (+ calibration lookback): it grows with history.
         const payload = buildDashboardPayload(
-            await loadDashboardInputs(userId, span),
+            await loadDashboardInputs(userId, span, undefined, false),
         );
         const row = payload.daily.find((d) => d.date === date);
         if (row?.goal_calories != null)
