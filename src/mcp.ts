@@ -82,6 +82,7 @@ import {
     withAnalytics,
     categorizeError,
 } from "./analytics.js";
+import { createStepTimer, type StepTimer } from "./step-timing.js";
 import {
     todayInTz,
     validateTz,
@@ -1230,6 +1231,20 @@ async function buildMealProgress(
     meal: Meal,
     action: "logged" | "updated",
     alcohol: AlcoholDisplay,
+    timer?: StepTimer,
+) {
+    return timer
+        ? timer.time("progress", () =>
+              buildMealProgressUntimed(userId, meal, action, alcohol),
+          )
+        : buildMealProgressUntimed(userId, meal, action, alcohol);
+}
+
+async function buildMealProgressUntimed(
+    userId: string,
+    meal: Meal,
+    action: "logged" | "updated",
+    alcohol: AlcoholDisplay,
 ) {
     const profile = await getProfile(userId);
     const tz = timezoneFromProfile(profile) ?? "UTC";
@@ -2048,80 +2063,96 @@ export function registerTools(
             return withAnalytics(
                 "log_meal",
                 async () => {
-                    const { iso, note } = await resolveWriteTimestamp(
-                        userId,
-                        args.logged_at,
-                    );
-                    // Loom entries become items here, with server-side
-                    // figures, ahead of any hand-estimated ones.
-                    const loomRefs = (args as { loom_items?: LoomItemRef[] })
-                        .loom_items;
-                    let rawItems: unknown[] | undefined = args.items;
-                    if (loom && loomRefs?.length) {
-                        const resolved = await resolveLoomItems(
-                            loomApi(loom),
-                            loomRefs,
+                    const timer = createStepTimer("log_meal");
+                    let failure: unknown;
+                    try {
+                        const { iso, note } = await timer.time("profile", () =>
+                            resolveWriteTimestamp(userId, args.logged_at),
                         );
-                        if (!resolved.ok)
+                        // Loom entries become items here, with server-side
+                        // figures, ahead of any hand-estimated ones.
+                        const loomRefs = (
+                            args as { loom_items?: LoomItemRef[] }
+                        ).loom_items;
+                        let rawItems: unknown[] | undefined = args.items;
+                        if (loom && loomRefs?.length) {
+                            const resolved = await timer.time("loom", () =>
+                                resolveLoomItems(loomApi(loom), loomRefs),
+                            );
+                            if (!resolved.ok)
+                                return {
+                                    content: [
+                                        {
+                                            type: "text" as const,
+                                            text: `Error: ${resolved.error}`,
+                                        },
+                                    ],
+                                    isError: true,
+                                };
+                            rawItems = [
+                                ...resolved.items,
+                                ...(args.items ?? []),
+                            ];
+                        }
+                        const checkedItems =
+                            rawItems === undefined
+                                ? undefined
+                                : checkMealItems(rawItems);
+                        if (checkedItems && !checkedItems.ok)
                             return {
                                 content: [
                                     {
                                         type: "text" as const,
-                                        text: `Error: ${resolved.error}`,
+                                        text: `Error: ${checkedItems.error}`,
                                     },
                                 ],
                                 isError: true,
                             };
-                        rawItems = [...resolved.items, ...(args.items ?? [])];
-                    }
-                    const checkedItems =
-                        rawItems === undefined
-                            ? undefined
-                            : checkMealItems(rawItems);
-                    if (checkedItems && !checkedItems.ok)
+                        const { loom_items: _loomItems, ...mealArgs } =
+                            args as typeof args & { loom_items?: unknown };
+                        const { meal, deduplicated } = await insertMeal(
+                            userId,
+                            {
+                                ...mealArgs,
+                                items: checkedItems?.ok
+                                    ? checkedItems.value
+                                    : undefined,
+                                logged_at: iso,
+                            },
+                            timer,
+                        );
+                        const header = deduplicated
+                            ? "Meal already logged (idempotent retry):"
+                            : "Meal logged:";
+
+                        const { progressSection, structuredContent } =
+                            await buildMealProgress(
+                                userId,
+                                meal,
+                                "logged",
+                                alcohol,
+                                timer,
+                            );
+
                         return {
                             content: [
                                 {
-                                    type: "text" as const,
-                                    text: `Error: ${checkedItems.error}`,
+                                    type: "text",
+                                    text: `${header}\n${formatMeal(meal, alcohol)}${meal.items?.map((item) => `\n${item.name} ${item.amount} ${item.unit} — ${item.calories} kcal`).join("") ?? ""}${progressSection}${alcoholHiddenNote(
+                                        (meal.alcohol_g ?? 0) > 0,
+                                        alcohol,
+                                        "Alcohol saved with this meal",
+                                    )}${missingNutrientNote(meal)}${note}`,
                                 },
                             ],
-                            isError: true,
+                            structuredContent,
                         };
-                    const { loom_items: _loomItems, ...mealArgs } =
-                        args as typeof args & { loom_items?: unknown };
-                    const { meal, deduplicated } = await insertMeal(userId, {
-                        ...mealArgs,
-                        items: checkedItems?.ok
-                            ? checkedItems.value
-                            : undefined,
-                        logged_at: iso,
-                    });
-                    const header = deduplicated
-                        ? "Meal already logged (idempotent retry):"
-                        : "Meal logged:";
-
-                    const { progressSection, structuredContent } =
-                        await buildMealProgress(
-                            userId,
-                            meal,
-                            "logged",
-                            alcohol,
-                        );
-
-                    return {
-                        content: [
-                            {
-                                type: "text",
-                                text: `${header}\n${formatMeal(meal, alcohol)}${meal.items?.map((item) => `\n${item.name} ${item.amount} ${item.unit} — ${item.calories} kcal`).join("") ?? ""}${progressSection}${alcoholHiddenNote(
-                                    (meal.alcohol_g ?? 0) > 0,
-                                    alcohol,
-                                    "Alcohol saved with this meal",
-                                )}${missingNutrientNote(meal)}${note}`,
-                            },
-                        ],
-                        structuredContent,
-                    };
+                    } catch (error) {
+                        failure = error;
+                        throw error;
+                    } finally {
+                        timer.finish(failure);
+                    }
                 },
                 analytics,
             );
@@ -3968,51 +3999,65 @@ export function registerTools(
             return withAnalytics(
                 "update_meal",
                 async () => {
-                    const { iso, note } = await resolveWriteTimestamp(
-                        userId,
-                        fields.logged_at,
-                    );
-                    const checkedItems =
-                        fields.items === undefined
-                            ? undefined
-                            : checkMealItems(fields.items);
-                    if (checkedItems && !checkedItems.ok)
+                    const timer = createStepTimer("update_meal");
+                    let failure: unknown;
+                    try {
+                        const { iso, note } = await timer.time("profile", () =>
+                            resolveWriteTimestamp(userId, fields.logged_at),
+                        );
+                        const checkedItems =
+                            fields.items === undefined
+                                ? undefined
+                                : checkMealItems(fields.items);
+                        if (checkedItems && !checkedItems.ok)
+                            return {
+                                content: [
+                                    {
+                                        type: "text" as const,
+                                        text: `Error: ${checkedItems.error}`,
+                                    },
+                                ],
+                                isError: true,
+                            };
+                        const meal = await updateMeal(
+                            userId,
+                            id,
+                            {
+                                ...fields,
+                                items: checkedItems?.ok
+                                    ? checkedItems.value
+                                    : undefined,
+                                logged_at: iso,
+                            },
+                            timer,
+                        );
+                        const { progressSection, structuredContent } =
+                            await buildMealProgress(
+                                userId,
+                                meal,
+                                "updated",
+                                alcohol,
+                                timer,
+                            );
                         return {
                             content: [
                                 {
-                                    type: "text" as const,
-                                    text: `Error: ${checkedItems.error}`,
+                                    type: "text",
+                                    text: `Meal updated:\n${formatMeal(meal, alcohol)}${meal.items?.map((item) => `\n${item.name} ${item.amount} ${item.unit} — ${item.calories} kcal`).join("") ?? ""}${progressSection}${alcoholHiddenNote(
+                                        (meal.alcohol_g ?? 0) > 0,
+                                        alcohol,
+                                        "Alcohol saved with this meal",
+                                    )}${missingNutrientNote(meal)}${note}`,
                                 },
                             ],
-                            isError: true,
+                            structuredContent,
                         };
-                    const meal = await updateMeal(userId, id, {
-                        ...fields,
-                        items: checkedItems?.ok
-                            ? checkedItems.value
-                            : undefined,
-                        logged_at: iso,
-                    });
-                    const { progressSection, structuredContent } =
-                        await buildMealProgress(
-                            userId,
-                            meal,
-                            "updated",
-                            alcohol,
-                        );
-                    return {
-                        content: [
-                            {
-                                type: "text",
-                                text: `Meal updated:\n${formatMeal(meal, alcohol)}${meal.items?.map((item) => `\n${item.name} ${item.amount} ${item.unit} — ${item.calories} kcal`).join("") ?? ""}${progressSection}${alcoholHiddenNote(
-                                    (meal.alcohol_g ?? 0) > 0,
-                                    alcohol,
-                                    "Alcohol saved with this meal",
-                                )}${missingNutrientNote(meal)}${note}`,
-                            },
-                        ],
-                        structuredContent,
-                    };
+                    } catch (error) {
+                        failure = error;
+                        throw error;
+                    } finally {
+                        timer.finish(failure);
+                    }
                 },
                 analytics,
             );
