@@ -2,6 +2,7 @@ import { findRecipe, type Recipe, type RecipeDraft } from "./recipes.js";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { zonedDayStartUtc, zonedNextDayStartUtc } from "./tz.js";
 import { decodeEscapeSequences } from "./normalize.js";
+import type { StepTimer } from "./step-timing.js";
 import { isWeightUnit, toStoredInteger, type WeightUnit } from "./units.js";
 import { isDrinkUnit, type DrinkUnit } from "./alcohol.js";
 import { escapeLikePattern, tokenizeQuery } from "./search.js";
@@ -262,8 +263,11 @@ export function updatedMealIdempotencyKey(
 export async function insertMeal(
     userId: string,
     input: MealInput,
+    timer?: StepTimer,
 ): Promise<MealInsertResult> {
     const sb = getSupabase();
+    const timed = <T>(step: "lookup" | "insert", fn: () => Promise<T>) =>
+        timer ? timer.time(step, fn) : fn();
 
     // calories is an integer column and Postgres rejects a fractional value
     // outright (22P02), so round before anything else reads the input — the
@@ -283,40 +287,46 @@ export async function insertMeal(
     const idempotencyKey =
         meal.idempotency_key ?? mealIdempotencyKey(userId, meal, loggedAt);
 
-    const { data: existing, error: selErr } = await sb
-        .from("meals")
-        .select("*")
-        .eq("user_id", userId)
-        .eq("idempotency_key", idempotencyKey)
-        .maybeSingle();
+    const { data: existing, error: selErr } = await timed("lookup", async () =>
+        sb
+            .from("meals")
+            .select("*")
+            .eq("user_id", userId)
+            .eq("idempotency_key", idempotencyKey)
+            .maybeSingle(),
+    );
     if (selErr) throw new Error(`Failed to look up meal: ${selErr.message}`);
     if (existing) return { meal: existing as Meal, deduplicated: true };
 
-    const { data, error } = await sb
-        .from("meals")
-        .insert({
-            user_id: userId,
-            description: decodeEscapeSequences(meal.description),
-            meal_type: meal.meal_type,
-            calories: meal.calories ?? null,
-            protein_g: meal.protein_g ?? null,
-            carbs_g: meal.carbs_g ?? null,
-            fat_g: meal.fat_g ?? null,
-            fiber_g: meal.fiber_g ?? null,
-            sugar_g: meal.sugar_g ?? null,
-            alcohol_g: meal.alcohol_g ?? null,
-            caffeine_mg: meal.caffeine_mg ?? null,
-            sodium_mg: meal.sodium_mg ?? null,
-            source: meal.source ?? null,
-            logged_at: loggedAt,
-            notes:
-                meal.notes != null ? decodeEscapeSequences(meal.notes) : null,
-            idempotency_key: idempotencyKey,
-            items: meal.items ?? null,
-            items_label: meal.items_label ?? null,
-        })
-        .select()
-        .single();
+    const { data, error } = await timed("insert", async () =>
+        sb
+            .from("meals")
+            .insert({
+                user_id: userId,
+                description: decodeEscapeSequences(meal.description),
+                meal_type: meal.meal_type,
+                calories: meal.calories ?? null,
+                protein_g: meal.protein_g ?? null,
+                carbs_g: meal.carbs_g ?? null,
+                fat_g: meal.fat_g ?? null,
+                fiber_g: meal.fiber_g ?? null,
+                sugar_g: meal.sugar_g ?? null,
+                alcohol_g: meal.alcohol_g ?? null,
+                caffeine_mg: meal.caffeine_mg ?? null,
+                sodium_mg: meal.sodium_mg ?? null,
+                source: meal.source ?? null,
+                logged_at: loggedAt,
+                notes:
+                    meal.notes != null
+                        ? decodeEscapeSequences(meal.notes)
+                        : null,
+                idempotency_key: idempotencyKey,
+                items: meal.items ?? null,
+                items_label: meal.items_label ?? null,
+            })
+            .select()
+            .single(),
+    );
 
     if (error) {
         // Concurrent retry with the same idempotency key — the other request
@@ -603,15 +613,21 @@ export async function updateMeal(
     userId: string,
     id: string,
     fields: Partial<MealInput>,
+    timer?: StepTimer,
 ): Promise<Meal> {
     const sb = getSupabase();
+    const timed = <T>(step: "lookup" | "insert", fn: () => Promise<T>) =>
+        timer ? timer.time(step, fn) : fn();
 
-    const { data: existing, error: selErr } = await sb
-        .from("meals")
-        .select("*")
-        .eq("id", id)
-        .eq("user_id", userId)
-        .maybeSingle();
+    // update_meal's "lookup" step is this existing-row read.
+    const { data: existing, error: selErr } = await timed("lookup", async () =>
+        sb
+            .from("meals")
+            .select("*")
+            .eq("id", id)
+            .eq("user_id", userId)
+            .maybeSingle(),
+    );
     if (selErr) throw new Error(`Failed to update meal: ${selErr.message}`);
     if (!existing) throw new Error("Failed to update meal: meal not found");
 
@@ -672,13 +688,15 @@ export async function updateMeal(
     const newKey = updatedMealIdempotencyKey(userId, existing as Meal, fields);
     if (newKey !== null) update.idempotency_key = newKey;
 
-    const { data, error } = await sb
-        .from("meals")
-        .update(update)
-        .eq("id", id)
-        .eq("user_id", userId)
-        .select()
-        .single();
+    const { data, error } = await timed("insert", async () =>
+        sb
+            .from("meals")
+            .update(update)
+            .eq("id", id)
+            .eq("user_id", userId)
+            .select()
+            .single(),
+    );
 
     if (error) throw new Error(`Failed to update meal: ${error.message}`);
     return data as Meal;
