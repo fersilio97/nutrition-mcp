@@ -5,6 +5,7 @@ import {
     loomApi,
     loomConfigFor,
     loomPlanForDay,
+    loomPlanText,
     LoomUnavailableError,
     resolveLoomItems,
     type LoomApi,
@@ -574,5 +575,48 @@ describe("loomPlanForDay", () => {
             await expect(
                 loomPlanForDay(cfg, "2026-11-30", f),
             ).rejects.toBeInstanceOf(LoomUnavailableError);
+    });
+});
+
+describe("loomPlanText", () => {
+    const cfg = loomConfigFor("u-fer", env)!;
+    const reply = (status: number, body: unknown) =>
+        (async () =>
+            new Response(JSON.stringify(body), {
+                status,
+            })) as unknown as typeof fetch;
+
+    test("lists meal type, name, servings and a ready loom_items ref", async () => {
+        const text = await loomPlanText(
+            cfg,
+            "2026-11-30",
+            reply(200, {
+                slots: [
+                    {
+                        meal: "lunch",
+                        title: "Lentejas",
+                        servings: 2,
+                        status: "planned",
+                        recipe_slug: "lentejas",
+                    },
+                ],
+            }),
+        );
+        expect(text).toContain("2026-11-30");
+        expect(text).toContain(
+            'lunch: "Lentejas", 2 servings: {"recipe":"lentejas","servings":2}',
+        );
+    });
+
+    test("an empty plan says nothing is planned", async () => {
+        expect(
+            await loomPlanText(cfg, "2026-11-30", reply(200, { slots: [] })),
+        ).toContain("Nothing is planned in Loom for 2026-11-30");
+    });
+
+    test("an unavailable Loom says to estimate with items instead", async () => {
+        expect(await loomPlanText(cfg, "2026-11-30", reply(500, {}))).toContain(
+            "Estimate this meal and log it with items instead.",
+        );
     });
 });

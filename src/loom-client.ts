@@ -439,6 +439,34 @@ export function formatCandidates(
     return `${head}\n${lines.join("\n")}\nLog with log_meal loom_items: {recipe: slug, servings}, {food: id, amount, unit} or {meal: id} (a saved meal logs all its parts). A recipe without figures can't be logged from Loom.`;
 }
 
+/**
+ * manage_recipes action 'plan': model-facing text for the day's Loom meal
+ * plan. Each entry carries a ready `loom_items` ref for log_meal. Never
+ * throws for an unavailable Loom: that becomes the "estimate instead" text.
+ */
+export async function loomPlanText(
+    cfg: LoomConfig | null,
+    date: string,
+    fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+    let plan: LoomPlan;
+    try {
+        plan = await loomPlanForDay(cfg, date, fetchImpl);
+    } catch (e) {
+        if (e instanceof LoomUnavailableError)
+            return `${e.message} Estimate this meal and log it with items instead.`;
+        throw e;
+    }
+    if (!plan.enabled) return "Loom isn't connected for this account.";
+    if (!plan.entries.length)
+        return `Nothing is planned in Loom for ${date}. Estimate the meal and log it with items instead.`;
+    const lines = plan.entries.map(
+        (e) =>
+            `- ${e.meal_type}: "${e.name}", ${e.servings} serving${e.servings === 1 ? "" : "s"}: ${JSON.stringify({ recipe: e.recipe_slug, servings: e.servings })}`,
+    );
+    return `Planned in Loom for ${date} (not yet eaten):\n${lines.join("\n")}\nIf the user ate one as planned, log it with log_meal loom_items using the ref shown, adjusting servings to what was actually eaten and setting meal_type.`;
+}
+
 /** Whole days between a cook's local date and today's (both YYYY-MM-DD). */
 function daysAgo(cookedOn: string, today: string): number {
     const d = (x: string) => Date.parse(x + "T00:00:00Z");
