@@ -95,7 +95,7 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Working on #${{ github.event.issue.number || github.event.pull_request.number }}'
+                  MSG: "Working on #${{ github.event.issue.number || github.event.pull_request.number }}"
                   STATE: started
               run: bash .github/scripts/emit-event.sh implementer "$STATE" "$MSG"
 
@@ -153,17 +153,16 @@ jobs:
                     --body "Closes #$ISSUE"$'\n\n'"Opened by the Claude loop. Merges once CI (\`$VERIFY_CMD\`) passes; sensitive changes first get an independent AI code + security review (see AUTONOMY.md). The \`hold\` label stops it.")
                   echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
 
-    # Issue bookkeeping for `ready` runs, whatever happened above.
+            # Issue bookkeeping for `ready` runs, whatever happened above.
 
             - name: Report to AI Office (finish)
               if: always()
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Finished #${{ github.event.issue.number || github.event.pull_request.number }}'
+                  MSG: "Finished #${{ github.event.issue.number || github.event.pull_request.number }}"
                   STATE: ${{ job.status }}
               run: bash .github/scripts/emit-event.sh implementer "$STATE" "$MSG"
-
 
     report:
         needs: [implement]

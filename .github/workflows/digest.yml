@@ -35,7 +35,7 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Writing the daily digest'
+                  MSG: "Writing the daily digest"
                   STATE: started
               run: bash .github/scripts/emit-event.sh digest "$STATE" "$MSG"
 
@@ -81,6 +81,6 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Digest published'
+                  MSG: "Digest published"
                   STATE: ${{ job.status }}
               run: bash .github/scripts/emit-event.sh digest "$STATE" "$MSG"

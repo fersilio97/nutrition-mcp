@@ -57,7 +57,7 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Checking PR #${{ steps.find.outputs.pr }}'
+                  MSG: "Checking PR #${{ steps.find.outputs.pr }}"
                   STATE: started
               run: bash .github/scripts/emit-event.sh gate "$STATE" "$MSG"
 
@@ -71,18 +71,17 @@ jobs:
                   MIGRATIONS: ${{ steps.cfg.outputs.migrations }}
               run: bash .github/scripts/gate.sh "${{ steps.find.outputs.pr }}" "${{ github.event.workflow_run.head_sha }}"
 
-    # Independent reviewer. Reads the PR's code but holds no write token and
-    # has no shell: it can only read files and return a verdict.
+            # Independent reviewer. Reads the PR's code but holds no write token and
+            # has no shell: it can only read files and return a verdict.
 
             - name: Report to AI Office (finish)
               if: always() && steps.find.outputs.pr != ''
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'PR #${{ steps.find.outputs.pr }}: ${{ steps.gate.outputs.action }} (${{ steps.gate.outputs.reason }})'
+                  MSG: "PR #${{ steps.find.outputs.pr }}: ${{ steps.gate.outputs.action }} (${{ steps.gate.outputs.reason }})"
                   STATE: ${{ job.status }}
               run: bash .github/scripts/emit-event.sh gate "$STATE" "$MSG"
-
 
     review:
         needs: gate
@@ -120,7 +119,7 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Reviewing PR #${{ needs.gate.outputs.pr }}'
+                  MSG: "Reviewing PR #${{ needs.gate.outputs.pr }}"
                   STATE: started
               run: bash .github/scripts/emit-event.sh reviewer "$STATE" "$MSG"
 
@@ -157,10 +156,9 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'PR #${{ needs.gate.outputs.pr }}: ${{ fromJSON(steps.review.outputs.structured_output || ''{}'').verdict || ''no verdict'' }}'
+                  MSG: "PR #${{ needs.gate.outputs.pr }}: ${{ fromJSON(steps.review.outputs.structured_output || '{}').verdict || 'no verdict' }}"
                   STATE: ${{ job.status }}
               run: bash .github/scripts/emit-event.sh reviewer "$STATE" "$MSG"
-
 
     act:
         needs: [gate, review]
@@ -191,7 +189,7 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'PR #${{ needs.gate.outputs.pr }}: ${{ needs.gate.outputs.action }}'
+                  MSG: "PR #${{ needs.gate.outputs.pr }}: ${{ needs.gate.outputs.action }}"
                   STATE: started
               run: bash .github/scripts/emit-event.sh release "$STATE" "$MSG"
 
@@ -203,6 +201,6 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'PR #${{ needs.gate.outputs.pr }}: ${{ needs.gate.outputs.action }} handled'
+                  MSG: "PR #${{ needs.gate.outputs.pr }}: ${{ needs.gate.outputs.action }} handled"
                   STATE: ${{ job.status }}
               run: bash .github/scripts/emit-event.sh release "$STATE" "$MSG"

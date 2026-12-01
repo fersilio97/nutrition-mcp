@@ -64,7 +64,7 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Weekly retro'
+                  MSG: "Weekly retro"
                   STATE: started
               run: bash .github/scripts/emit-event.sh retro "$STATE" "$MSG"
 
@@ -137,6 +137,6 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Retro finished'
+                  MSG: "Retro finished"
                   STATE: ${{ job.status }}
               run: bash .github/scripts/emit-event.sh retro "$STATE" "$MSG"

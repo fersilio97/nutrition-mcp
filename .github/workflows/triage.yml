@@ -46,7 +46,7 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Triaging #${{ github.event.issue.number }}: ${{ github.event.issue.title }}'
+                  MSG: "Triaging #${{ github.event.issue.number }}: ${{ github.event.issue.title }}"
                   STATE: started
               run: bash .github/scripts/emit-event.sh triage "$STATE" "$MSG"
 
@@ -128,6 +128,6 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: '#${{ github.event.issue.number }}: ${{ fromJSON(steps.decide.outputs.structured_output || ''{}'').decision || ''no decision'' }}'
+                  MSG: "#${{ github.event.issue.number }}: ${{ fromJSON(steps.decide.outputs.structured_output || '{}').decision || 'no decision' }}"
                   STATE: ${{ job.status }}
               run: bash .github/scripts/emit-event.sh triage "$STATE" "$MSG"

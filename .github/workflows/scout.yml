@@ -92,7 +92,7 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Looking for bugs and improvements'
+                  MSG: "Looking for bugs and improvements"
                   STATE: started
               run: bash .github/scripts/emit-event.sh scout "$STATE" "$MSG"
 
@@ -154,6 +154,6 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Scout run finished'
+                  MSG: "Scout run finished"
                   STATE: ${{ job.status }}
               run: bash .github/scripts/emit-event.sh scout "$STATE" "$MSG"

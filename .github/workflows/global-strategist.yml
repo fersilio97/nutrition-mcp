@@ -99,7 +99,7 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Looking across all apps'
+                  MSG: "Looking across all apps"
                   STATE: started
               run: bash .github/scripts/emit-event.sh global-strategist "$STATE" "$MSG"
 
@@ -164,6 +164,6 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Cross-app run finished'
+                  MSG: "Cross-app run finished"
                   STATE: ${{ job.status }}
               run: bash .github/scripts/emit-event.sh global-strategist "$STATE" "$MSG"

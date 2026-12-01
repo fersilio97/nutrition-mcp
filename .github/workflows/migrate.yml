@@ -48,7 +48,7 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Backup and migrations on main'
+                  MSG: "Backup and migrations on main"
                   STATE: started
               run: bash .github/scripts/emit-event.sh release "$STATE" "$MSG"
 
@@ -120,6 +120,6 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Migrations on main'
+                  MSG: "Migrations on main"
                   STATE: ${{ job.status }}
               run: bash .github/scripts/emit-event.sh release "$STATE" "$MSG"

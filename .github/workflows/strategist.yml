@@ -83,7 +83,7 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Thinking about data model, product and money'
+                  MSG: "Thinking about data model, product and money"
                   STATE: started
               run: bash .github/scripts/emit-event.sh strategist "$STATE" "$MSG"
 
@@ -126,6 +126,6 @@ jobs:
               continue-on-error: true
               env:
                   HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
-                  MSG: 'Strategist run finished'
+                  MSG: "Strategist run finished"
                   STATE: ${{ job.status }}
               run: bash .github/scripts/emit-event.sh strategist "$STATE" "$MSG"
