@@ -7315,7 +7315,7 @@
                 // Mirrors the five gates in src/calibration.ts (8 weigh-in
                 // days, 21-day span, 70% of those days counted, trend noise
                 // ±150 kcal/day, a BMR from body details).
-                function calibrationNeedHtml() {
+                function calibrationNeedHtml(open) {
                     const c = data.calibration;
                     if (!c || c.status === "ok") return "";
                     const w = c.window || {};
@@ -7446,7 +7446,9 @@
                         })
                         .join("");
                     return (
-                        '<details class="limit-how"><summary>Why it is using your BMR for now <span class="req-count">' +
+                        '<details class="limit-how"' +
+                        (open ? " open" : "") +
+                        '><summary>Why it is using your BMR for now <span class="req-count">' +
                         metCount +
                         " of " +
                         rows.length +
@@ -8904,11 +8906,18 @@
                     if (!points.some((p) => p.data_kcal != null))
                         return (
                             head +
-                            '<p class="empty">Needs 3+ weeks of counted days and weigh-ins on 4+ different days. Keep logging and it will appear here.</p>'
+                            '<p class="empty">Needs 3+ weeks of counted days and weigh-ins on 4+ different days. Keep logging and it will appear here.</p>' +
+                            (data.calibration &&
+                            data.calibration.status !== "ok"
+                                ? calibrationNeedHtml(true)
+                                : "")
                         );
                     return (
                         head +
                         '<div class="plot" id="met-plot"></div><p class="cal2-why met-break" id="met-gap" hidden></p><div class="strip two rv" id="met-stats"></div><p class="met-highlight" id="met-today"></p>' +
+                        (data.calibration && data.calibration.status !== "ok"
+                            ? calibrationNeedHtml(true)
+                            : "") +
                         calcHtml()
                     );
                 }
