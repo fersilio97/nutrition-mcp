@@ -189,3 +189,32 @@ describe("metabolism fetched apart from the main payload", () => {
             HEAVY_MS,
         );
 });
+
+describe("goal_calories without the metabolism span", () => {
+    // effectiveGoals (src/mcp.ts) reads one day's goal and skips the 90-day
+    // Resting metabolism span; that must not move any goal figure.
+    for (const name of ["full", "calibrate", "offset", "no-goals"] as const)
+        for (const days of [1, 8, 30])
+            test(
+                `${name}, ${days} days: daily goals are identical`,
+                () => {
+                    const fx = buildScenario(name, TODAY);
+                    const withMet = buildDashboardPayload(
+                        previewInputs(fx, days, TODAY, undefined, true),
+                    );
+                    const without = buildDashboardPayload(
+                        previewInputs(fx, days, TODAY, undefined, false),
+                    );
+                    expect(without.daily.map((d) => d.date)).toEqual(
+                        withMet.daily.map((d) => d.date),
+                    );
+                    for (const [i, row] of withMet.daily.entries()) {
+                        expect(without.daily[i]!.goal_calories).toBe(
+                            row.goal_calories,
+                        );
+                    }
+                    expect(without.metabolism).toEqual([]);
+                },
+                HEAVY_MS,
+            );
+});
