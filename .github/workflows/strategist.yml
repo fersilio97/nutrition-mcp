@@ -78,6 +78,15 @@ jobs:
                   cp "$RUNNER_TEMP/scout/existing-issues.txt" existing-issues.txt
                   echo "go=true" >> "$GITHUB_OUTPUT"
 
+            - name: Report to AI Office (start)
+              if: steps.guard.outputs.go == 'true'
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'Thinking about data model, product and money'
+                  STATE: started
+              run: bash .github/scripts/emit-event.sh strategist "$STATE" "$MSG"
+
             - name: Think
               id: think
               if: steps.guard.outputs.go == 'true'
@@ -111,3 +120,12 @@ jobs:
                   OUT: ${{ steps.think.outputs.structured_output }}
                   NEW: ${{ steps.guard.outputs.new }}
               run: bash .github/scripts/file-findings.sh "proposal,source:strategist" "weekly strategist"
+
+            - name: Report to AI Office (finish)
+              if: always() && steps.guard.outputs.go == 'true'
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'Strategist run finished'
+                  STATE: ${{ job.status }}
+              run: bash .github/scripts/emit-event.sh strategist "$STATE" "$MSG"

@@ -52,6 +52,15 @@ jobs:
                   BRANCH: ${{ github.event.workflow_run.head_branch }}
               run: echo "pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number -q '.[0].number')" >> "$GITHUB_OUTPUT"
 
+            - name: Report to AI Office (start)
+              if: steps.find.outputs.pr != ''
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'Checking PR #${{ steps.find.outputs.pr }}'
+                  STATE: started
+              run: bash .github/scripts/emit-event.sh gate "$STATE" "$MSG"
+
             - name: Gate
               id: gate
               if: steps.find.outputs.pr != ''
@@ -64,6 +73,17 @@ jobs:
 
     # Independent reviewer. Reads the PR's code but holds no write token and
     # has no shell: it can only read files and return a verdict.
+
+            - name: Report to AI Office (finish)
+              if: always() && steps.find.outputs.pr != ''
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'PR #${{ steps.find.outputs.pr }}: ${{ steps.gate.outputs.action }} (${{ steps.gate.outputs.reason }})'
+                  STATE: ${{ job.status }}
+              run: bash .github/scripts/emit-event.sh gate "$STATE" "$MSG"
+
+
     review:
         needs: gate
         if: needs.gate.outputs.action == 'review'
@@ -96,6 +116,14 @@ jobs:
                   gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json comments -q '.comments[] | select(.body | contains("ai-review:")) | .body' > .review/previous-reviews.md || true
                   wc -l .review/*
 
+            - name: Report to AI Office (start)
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'Reviewing PR #${{ needs.gate.outputs.pr }}'
+                  STATE: started
+              run: bash .github/scripts/emit-event.sh reviewer "$STATE" "$MSG"
+
             - name: Review
               id: review
               uses: anthropics/claude-code-action@v1
@@ -124,6 +152,16 @@ jobs:
                       --allowedTools "Read,Grep,Glob"
                       --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["approve","changes","business"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","properties":{"severity":{"type":"string","enum":["high","medium","low"]},"file":{"type":"string"},"problem":{"type":"string"},"fix":{"type":"string"}},"required":["severity","file","problem","fix"]}},"business_question":{"type":"string"}},"required":["verdict","summary","findings"]}'
 
+            - name: Report to AI Office (finish)
+              if: always()
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'PR #${{ needs.gate.outputs.pr }}: ${{ fromJSON(steps.review.outputs.structured_output || ''{}'').verdict || ''no verdict'' }}'
+                  STATE: ${{ job.status }}
+              run: bash .github/scripts/emit-event.sh reviewer "$STATE" "$MSG"
+
+
     act:
         needs: [gate, review]
         if: always() && needs.gate.result == 'success' && needs.gate.outputs.action != 'skip' && needs.gate.outputs.action != ''
@@ -149,5 +187,22 @@ jobs:
                   fetch-depth: 1
                   persist-credentials: false
 
+            - name: Report to AI Office (start)
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'PR #${{ needs.gate.outputs.pr }}: ${{ needs.gate.outputs.action }}'
+                  STATE: started
+              run: bash .github/scripts/emit-event.sh release "$STATE" "$MSG"
+
             - name: Act on the decision
               run: bash .github/scripts/act.sh
+
+            - name: Report to AI Office (finish)
+              if: always()
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'PR #${{ needs.gate.outputs.pr }}: ${{ needs.gate.outputs.action }} handled'
+                  STATE: ${{ job.status }}
+              run: bash .github/scripts/emit-event.sh release "$STATE" "$MSG"

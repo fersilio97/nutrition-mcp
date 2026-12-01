@@ -91,6 +91,14 @@ jobs:
             # continue-on-error: a run can end in an API-side error after Claude
             # already pushed its work. The next step still opens that PR, but
             # holds it for the owner instead of verifying and merging it.
+            - name: Report to AI Office (start)
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'Working on #${{ github.event.issue.number || github.event.pull_request.number }}'
+                  STATE: started
+              run: bash .github/scripts/emit-event.sh implementer "$STATE" "$MSG"
+
             - name: Run Claude Code
               id: claude
               continue-on-error: true
@@ -146,6 +154,17 @@ jobs:
                   echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
 
     # Issue bookkeeping for `ready` runs, whatever happened above.
+
+            - name: Report to AI Office (finish)
+              if: always()
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'Finished #${{ github.event.issue.number || github.event.pull_request.number }}'
+                  STATE: ${{ job.status }}
+              run: bash .github/scripts/emit-event.sh implementer "$STATE" "$MSG"
+
+
     report:
         needs: [implement]
         if: always() && github.event_name == 'issues' && needs.implement.result != 'skipped'

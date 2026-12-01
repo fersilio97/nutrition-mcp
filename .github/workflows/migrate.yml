@@ -43,6 +43,15 @@ jobs:
               id: cfg
               run: bash .github/scripts/config.sh
 
+            - name: Report to AI Office (start)
+              if: steps.cfg.outputs.migrate_cmd != ''
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'Backup and migrations on main'
+                  STATE: started
+              run: bash .github/scripts/emit-event.sh release "$STATE" "$MSG"
+
             - name: Set up Bun
               if: steps.cfg.outputs.migrate_cmd != '' && steps.cfg.outputs.setup_bun == 'true'
               uses: oven-sh/setup-bun@v2
@@ -105,3 +114,12 @@ jobs:
                   fi
                   bash -c "$INSTALL_CMD"
                   bash -c "$MIGRATE_CMD"
+
+            - name: Report to AI Office (finish)
+              if: always() && steps.cfg.outputs.migrate_cmd != ''
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'Migrations on main'
+                  STATE: ${{ job.status }}
+              run: bash .github/scripts/emit-event.sh release "$STATE" "$MSG"

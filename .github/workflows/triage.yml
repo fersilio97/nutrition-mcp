@@ -42,6 +42,14 @@ jobs:
               id: cfg
               run: bash .github/scripts/config.sh
 
+            - name: Report to AI Office (start)
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: 'Triaging #${{ github.event.issue.number }}: ${{ github.event.issue.title }}'
+                  STATE: started
+              run: bash .github/scripts/emit-event.sh triage "$STATE" "$MSG"
+
             - name: Decide
               id: decide
               uses: anthropics/claude-code-action@v1
@@ -114,3 +122,12 @@ jobs:
                     gh issue edit "$ISSUE" --repo "$R" --add-label "👤 needs-you"
                     bash .github/scripts/notify-hub.sh "#$ISSUE needs you: $TITLE" "$note" "https://github.com/$R/issues/$ISSUE"
                   fi
+
+            - name: Report to AI Office (finish)
+              if: always()
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: '#${{ github.event.issue.number }}: ${{ fromJSON(steps.decide.outputs.structured_output || ''{}'').decision || ''no decision'' }}'
+                  STATE: ${{ job.status }}
+              run: bash .github/scripts/emit-event.sh triage "$STATE" "$MSG"
