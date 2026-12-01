@@ -1,0 +1,78 @@
+# Publish aggregate usage metrics to the private value-loop card store, where the
+# outcome checker reads them (metrics/nutrition-mcp.json). Counts only: no user
+# ids, no meal data. This repo is public, so nothing is printed to the log.
+# Not part of the dev-harness sync.
+
+name: Metrics
+
+on:
+    schedule:
+        - cron: "17 * * * *"
+    workflow_dispatch:
+
+concurrency:
+    group: metrics
+    cancel-in-progress: false
+
+jobs:
+    publish:
+        if: github.repository == 'fersilio97/nutrition-mcp' && vars.AUTONOMY_PAUSED != 'true'
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout the card store
+              uses: actions/checkout@v5
+              with:
+                  repository: fersilio97/value-loop
+                  token: ${{ secrets.LOOP_PAT }}
+                  fetch-depth: 1
+                  path: vl
+
+            - name: Aggregate tool_analytics
+              env:
+                  DB: ${{ secrets.SUPABASE_DB_URL }}
+              run: |
+                  set -euo pipefail
+                  mkdir -p vl/metrics
+                  psql "$DB" -v ON_ERROR_STOP=1 -At -o vl/metrics/nutrition-mcp.json <<'SQL'
+                  select json_build_object(
+                    'app', 'nutrition-mcp',
+                    'source', 'tool_analytics (aggregates only)',
+                    'generated', date_trunc('hour', now()),
+                    'active_users_1d', (select count(distinct user_id) from tool_analytics where invoked_at > now() - interval '1 day'),
+                    'active_users_7d', (select count(distinct user_id) from tool_analytics where invoked_at > now() - interval '7 days'),
+                    'active_users_30d', (select count(distinct user_id) from tool_analytics where invoked_at > now() - interval '30 days'),
+                    'days', (select coalesce(json_agg(d order by d.day), '[]'::json) from (
+                        select (invoked_at at time zone 'UTC')::date as day, count(*) as calls,
+                               count(distinct user_id) as users, count(*) filter (where not success) as errors,
+                               round(avg(duration_ms))::int as avg_ms
+                        from tool_analytics where invoked_at > now() - interval '35 days' group by 1) d),
+                    'tools_7d', (select coalesce(json_agg(t order by t.calls desc), '[]'::json) from (
+                        select tool_name, count(*) as calls, count(distinct user_id) as users,
+                               count(*) filter (where not success) as errors,
+                               round(percentile_cont(0.95) within group (order by duration_ms))::int as p95_ms
+                        from tool_analytics where invoked_at > now() - interval '7 days' group by 1) t),
+                    'clients_7d', (select coalesce(json_agg(c order by c.calls desc), '[]'::json) from (
+                        select coalesce(client_name, 'unknown') as client, count(*) as calls
+                        from tool_analytics where invoked_at > now() - interval '7 days' group by 1) c)
+                  );
+                  SQL
+                  python3 -c "import json; json.load(open('vl/metrics/nutrition-mcp.json'))"
+                  echo "metrics written ($(wc -c < vl/metrics/nutrition-mcp.json) bytes)"
+
+            - name: Commit
+              working-directory: vl
+              run: |
+                  set -euo pipefail
+                  git add metrics/nutrition-mcp.json
+                  git diff --cached --quiet && { echo "unchanged"; exit 0; }
+                  git config user.name "value-loop"
+                  git config user.email "value-loop@users.noreply.github.com"
+                  git commit -q -m "metrics: nutrition-mcp"
+                  for i in 1 2 3; do
+                    git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0
+                    sleep $((i * 5))
+                  done
+                  echo "::error::could not push metrics"; exit 1
