@@ -84,6 +84,7 @@ import { dateInTz, formatLocalDateTime, weekdayInTz } from "./tz.js";
 import { getWidgetHtml } from "./widgets.js";
 import { TOOLS, TOOLS_COPY } from "./copy/tools.js";
 import { CHROME_COPY } from "./copy/chrome.js";
+import { INDEX } from "./copy/index.js";
 import { SITE_LOCALES } from "./routes.js";
 
 function meal(over: Partial<Meal> = {}): Meal {
@@ -6129,6 +6130,34 @@ describe("tool count and server version stay consistent", () => {
                 hasNumber(chrome!.menu.toolsSmall, n),
                 `toolsSmall (${locale}): ${chrome!.menu.toolsSmall}`,
             ).toBe(true);
+        }
+    });
+
+    // The /tools page's <title> and description and the landing page's
+    // tools-card body each state the count in prose. Every number in them is
+    // the tool count, so the rule is simply "TOOLS.length appears, and no
+    // other number does". No allow-list exceptions were needed.
+    test("tools meta copy and the index tools card name only the current count", () => {
+        const n = TOOLS.length;
+        for (const locale of SITE_LOCALES) {
+            const tools = TOOLS_COPY[locale];
+            const index = INDEX[locale];
+            expect(tools, `tools copy for ${locale}`).toBeDefined();
+            expect(index, `index copy for ${locale}`).toBeDefined();
+            const fields: Record<string, string> = {
+                "tools meta.title": tools!.meta.title,
+                "tools meta.description": tools!.meta.description,
+                "index onboarding.toolsCta.body":
+                    index!.onboarding.toolsCta.body,
+            };
+            for (const [field, text] of Object.entries(fields)) {
+                const label = `${field} (${locale}): ${text}`;
+                expect(hasNumber(text, n), label).toBe(true);
+                const others = (text.match(/\d+/g) ?? []).filter(
+                    (d) => d !== String(n),
+                );
+                expect(others, label).toEqual([]);
+            }
         }
     });
 
