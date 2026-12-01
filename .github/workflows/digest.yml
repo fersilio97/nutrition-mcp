@@ -30,6 +30,15 @@ jobs:
               id: cfg
               run: bash .github/scripts/config.sh
 
+            - name: Report to AI Office (start)
+              if: steps.cfg.outputs.digest_enabled == 'true'
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: "Writing the daily digest"
+                  STATE: started
+              run: bash .github/scripts/emit-event.sh digest "$STATE" "$MSG"
+
             - name: Build and publish digest
               id: digest
               if: steps.cfg.outputs.digest_enabled == 'true'
@@ -66,3 +75,12 @@ jobs:
                   if [ "${NEEDS:-0}" -gt 0 ]; then
                     bash .github/scripts/notify-hub.sh "$NEEDS item(s) need you" "See today's digest." "$link"
                   fi
+
+            - name: Report to AI Office (finish)
+              if: always() && steps.cfg.outputs.digest_enabled == 'true'
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: "Digest published"
+                  STATE: ${{ job.status }}
+              run: bash .github/scripts/emit-event.sh digest "$STATE" "$MSG"

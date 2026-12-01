@@ -59,6 +59,15 @@ jobs:
                   grep -q '^- ' retro-context.md || stop "no autonomous activity this week"
                   echo "go=true" >> "$GITHUB_OUTPUT"
 
+            - name: Report to AI Office (start)
+              if: steps.gather.outputs.go == 'true'
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: "Weekly retro"
+                  STATE: started
+              run: bash .github/scripts/emit-event.sh retro "$STATE" "$MSG"
+
             - name: Review
               id: review
               if: steps.gather.outputs.go == 'true'
@@ -122,3 +131,12 @@ jobs:
                   } > retro.md
                   gh issue create --repo "$GITHUB_REPOSITORY" --title "Retro $(date -u +%F): loop rules review" \
                     --body-file retro.md --label retro --label proposal
+
+            - name: Report to AI Office (finish)
+              if: always() && steps.gather.outputs.go == 'true'
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: "Retro finished"
+                  STATE: ${{ job.status }}
+              run: bash .github/scripts/emit-event.sh retro "$STATE" "$MSG"

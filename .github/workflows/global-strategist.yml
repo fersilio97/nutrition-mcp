@@ -94,6 +94,15 @@ jobs:
                   echo "repos=$REPOS" >> "$GITHUB_OUTPUT"
                   echo "go=true" >> "$GITHUB_OUTPUT"
 
+            - name: Report to AI Office (start)
+              if: steps.guard.outputs.go == 'true'
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: "Looking across all apps"
+                  STATE: started
+              run: bash .github/scripts/emit-event.sh global-strategist "$STATE" "$MSG"
+
             - name: Think across all apps
               id: think
               if: steps.guard.outputs.go == 'true'
@@ -149,3 +158,12 @@ jobs:
                     filed=$((filed + 1))
                   done
                   echo "Filed $filed proposal(s)"
+
+            - name: Report to AI Office (finish)
+              if: always() && steps.guard.outputs.go == 'true'
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: "Cross-app run finished"
+                  STATE: ${{ job.status }}
+              run: bash .github/scripts/emit-event.sh global-strategist "$STATE" "$MSG"

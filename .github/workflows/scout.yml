@@ -87,6 +87,15 @@ jobs:
                   cp "$RUNNER_TEMP/scout/existing-issues.txt" existing-issues.txt
                   echo "go=true" >> "$GITHUB_OUTPUT"
 
+            - name: Report to AI Office (start)
+              if: steps.guard.outputs.go == 'true'
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: "Looking for bugs and improvements"
+                  STATE: started
+              run: bash .github/scripts/emit-event.sh scout "$STATE" "$MSG"
+
             - name: Set up Bun
               if: steps.guard.outputs.go == 'true' && steps.cfg.outputs.setup_bun == 'true'
               uses: oven-sh/setup-bun@v2
@@ -139,3 +148,12 @@ jobs:
                   OUT: ${{ steps.scout.outputs.structured_output }}
                   NEW: ${{ steps.guard.outputs.new }}
               run: bash .github/scripts/file-findings.sh source:scout "nightly scout"
+
+            - name: Report to AI Office (finish)
+              if: always() && steps.guard.outputs.go == 'true'
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: "Scout run finished"
+                  STATE: ${{ job.status }}
+              run: bash .github/scripts/emit-event.sh scout "$STATE" "$MSG"
