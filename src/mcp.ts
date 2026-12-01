@@ -22,6 +22,7 @@ import {
     formatCooks,
     loomApi,
     loomConfigFor,
+    loomPlanText,
     resolveLoomItems,
     type LoomItemRef,
 } from "./loom-client.js";
@@ -5072,10 +5073,17 @@ export function registerTools(
             },
             inputSchema: z.object({
                 action: loom
-                    ? z.enum(["save", "list", "delete", "log", "find"])
+                    ? z.enum(["save", "list", "delete", "log", "find", "plan"])
                     : z.enum(["save", "list", "delete", "log"]),
                 ...(loom
                     ? {
+                          date: z
+                              .string()
+                              .regex(/^\d{4}-\d{2}-\d{2}$/)
+                              .optional()
+                              .describe(
+                                  "plan: the day as YYYY-MM-DD (default: today in the user's timezone).",
+                              ),
                           query: z
                               .string()
                               .min(1)
@@ -5180,6 +5188,17 @@ export function registerTools(
                                 );
                             throw e;
                         }
+                    }
+                    // Same: `plan` is Loom-only and read-only.
+                    if ((args.action as string) === "plan") {
+                        if (!loom)
+                            return text(
+                                "Loom isn't connected for this account.",
+                            );
+                        const date = (args as { date?: string }).date;
+                        const day =
+                            date ?? todayInTz(await getUserTimezone(userId));
+                        return text(await loomPlanText(loom, day));
                     }
                     if (args.action === "list") {
                         const list = await listRecipes(userId);
