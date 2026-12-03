@@ -71,7 +71,7 @@ export const ALTERNATIVES_PL: Record<AppSlug, AppCopy> = {
         extraFaqs: [
             {
                 q: "Czy Nutrition MCP śledzi mikroskładniki tak jak Cronometer?",
-                a: "Nie. Śledzenie ponad 80 witamin i minerałów to specjalność Cronometer, a Nutrition MCP w ogóle nie ma danych o mikroskładnikach — ani sodu, ani witamin. To, co śledzi, to kalorie, białko, węglowodany, tłuszcz, błonnik, cukry ogółem, kofeina w miligramach, opcjonalnie alkohol, woda i waga. Nadal możesz poprosić swojego AI o orientacyjny odczyt mikroskładników dla posiłku, ale jeśli głębia mikroskładnikowa klasy laboratoryjnej jest niezbędna, Cronometer pasuje lepiej.",
+                a: "Nie. Śledzenie ponad 80 witamin i minerałów to specjalność Cronometer, a Nutrition MCP nie ma danych o witaminach ani minerałach — żadnych witamin. To, co śledzi, to kalorie, białko, węglowodany, tłuszcz, błonnik, cukry ogółem, kofeina w miligramach, opcjonalnie sód (do włączenia, z dziennym limitem), opcjonalnie alkohol, woda i waga. Nadal możesz poprosić swojego AI o orientacyjny odczyt mikroskładników dla posiłku, ale jeśli głębia mikroskładnikowa klasy laboratoryjnej jest niezbędna, Cronometer pasuje lepiej.",
             },
             {
                 q: "Czy Nutrition MCP jest tak dokładny jak Cronometer?",

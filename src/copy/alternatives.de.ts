@@ -77,7 +77,7 @@ export const ALTERNATIVES_DE: Record<AppSlug, AppCopy> = {
         extraFaqs: [
             {
                 q: "Erfasst Nutrition MCP Mikronährstoffe wie Cronometer?",
-                a: "Nein. Cronometers Tracking von über 80 Vitaminen und Mineralstoffen ist seine Spezialität, und Nutrition MCP hat überhaupt keine Mikronährstoffdaten — kein Natrium, keine Vitamine. Was es erfasst, sind Kalorien, Protein, Kohlenhydrate, Fett, Ballaststoffe, Gesamtzucker, Koffein in Milligramm, optional Alkohol, Wasser und Gewicht. Du kannst deine KI trotzdem nach einer groben Mikronährstoff-Einschätzung zu einer Mahlzeit fragen, aber wenn laborgenaue Mikronährstoff-Tiefe unverzichtbar ist, ist Cronometer die bessere Wahl.",
+                a: "Nein. Cronometers Tracking von über 80 Vitaminen und Mineralstoffen ist seine Spezialität, und Nutrition MCP hat keine Vitamin- oder Mineralstoffdaten — keine Vitamine. Was es erfasst, sind Kalorien, Protein, Kohlenhydrate, Fett, Ballaststoffe, Gesamtzucker, Koffein in Milligramm, optional Natrium (Opt-in, mit Tageslimit), optional Alkohol, Wasser und Gewicht. Du kannst deine KI trotzdem nach einer groben Mikronährstoff-Einschätzung zu einer Mahlzeit fragen, aber wenn laborgenaue Mikronährstoff-Tiefe unverzichtbar ist, ist Cronometer die bessere Wahl.",
             },
             {
                 q: "Ist Nutrition MCP so genau wie Cronometer?",

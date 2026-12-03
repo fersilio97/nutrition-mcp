@@ -258,7 +258,7 @@ export const ALTERNATIVES_COPY: Partial<
             extraFaqs: [
                 {
                     q: "Does Nutrition MCP track micronutrients like Cronometer?",
-                    a: "No. Cronometer's tracking of 80+ vitamins and minerals is its specialty, and Nutrition MCP has no micronutrient data at all — no sodium, no vitamins. What it does track is calories, protein, carbs, fat, fiber, total sugar, caffeine in milligrams, optional alcohol, water, and weight. You can still ask your AI for a rough micronutrient read on a meal, but if lab-grade micronutrient depth is essential, Cronometer is the better fit.",
+                    a: "No. Cronometer's tracking of 80+ vitamins and minerals is its specialty, and Nutrition MCP has no vitamin or mineral data — no vitamins. What it does track is calories, protein, carbs, fat, fiber, total sugar, caffeine in milligrams, optional sodium (opt-in, with a daily limit), optional alcohol, water, and weight. You can still ask your AI for a rough micronutrient read on a meal, but if lab-grade micronutrient depth is essential, Cronometer is the better fit.",
                 },
                 {
                     q: "Is Nutrition MCP as accurate as Cronometer?",
