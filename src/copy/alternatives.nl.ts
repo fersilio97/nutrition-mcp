@@ -77,7 +77,7 @@ export const ALTERNATIVES_NL: Record<AppSlug, AppCopy> = {
         extraFaqs: [
             {
                 q: "Houdt Nutrition MCP micronutriënten bij zoals Cronometer?",
-                a: "Nee. De tracking van 80+ vitamines en mineralen door Cronometer is zijn specialiteit, en Nutrition MCP heeft helemaal geen micronutriëntgegevens — geen natrium, geen vitamines. Wat het wel bijhoudt zijn calorieën, eiwit, koolhydraten, vet, vezels, totale suikers, cafeïne in milligram, optioneel alcohol, water en gewicht. Je kunt je AI nog steeds om een ruwe micronutriëntinschatting van een maaltijd vragen, maar als labwaardige micronutriëntdiepte essentieel is, past Cronometer beter.",
+                a: "Nee. De tracking van 80+ vitamines en mineralen door Cronometer is zijn specialiteit, en Nutrition MCP heeft geen gegevens over vitamines of mineralen — geen vitamines. Wat het wel bijhoudt zijn calorieën, eiwit, koolhydraten, vet, vezels, totale suikers, cafeïne in milligram, optioneel natrium (opt-in, met dagelijkse limiet), optioneel alcohol, water en gewicht. Je kunt je AI nog steeds om een ruwe micronutriëntinschatting van een maaltijd vragen, maar als labwaardige micronutriëntdiepte essentieel is, past Cronometer beter.",
             },
             {
                 q: "Is Nutrition MCP net zo nauwkeurig als Cronometer?",

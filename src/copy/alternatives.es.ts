@@ -81,7 +81,7 @@ export const ALTERNATIVES_ES: Record<AppSlug, AppCopy> = {
         extraFaqs: [
             {
                 q: "¿Nutrition MCP controla micronutrientes como Cronometer?",
-                a: "No. El seguimiento de más de 80 vitaminas y minerales es la especialidad de Cronometer, y Nutrition MCP no tiene ningún dato de micronutrientes: ni sodio, ni vitaminas. Lo que sí controla son calorías, proteína, carbohidratos, grasa, fibra, azúcares totales, cafeína en miligramos, alcohol opcional, agua y peso. Aun así puedes pedirle a tu IA una lectura aproximada de micronutrientes de una comida, pero si necesitas una profundidad de micronutrientes de nivel de laboratorio, Cronometer es la mejor opción.",
+                a: "No. El seguimiento de más de 80 vitaminas y minerales es la especialidad de Cronometer, y Nutrition MCP no tiene datos de vitaminas ni minerales: ninguna vitamina. Lo que sí controla son calorías, proteína, carbohidratos, grasa, fibra, azúcares totales, cafeína en miligramos, sodio opcional (opt-in, con límite diario), alcohol opcional, agua y peso. Aun así puedes pedirle a tu IA una lectura aproximada de micronutrientes de una comida, pero si necesitas una profundidad de micronutrientes de nivel de laboratorio, Cronometer es la mejor opción.",
             },
             {
                 q: "¿Es Nutrition MCP tan preciso como Cronometer?",

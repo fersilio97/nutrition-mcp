@@ -95,7 +95,7 @@ export const ALTERNATIVES_FR: Record<AppSlug, AppCopy> = {
         extraFaqs: [
             {
                 q: "Est-ce que Nutrition MCP suit les micronutriments comme Cronometer ?",
-                a: "Non. Le suivi de plus de 80 vitamines et minéraux est la spécialité de Cronometer, et Nutrition MCP n'a aucune donnée de micronutriments — ni sodium, ni vitamines. Ce qu'il suit, ce sont les calories, protéines, glucides, lipides, fibres, sucres totaux, caféine en milligrammes, alcool en option, eau et poids. Tu peux quand même demander à ton IA une estimation approximative des micronutriments d'un repas, mais si une précision de niveau labo est essentielle, Cronometer est le meilleur choix.",
+                a: "Non. Le suivi de plus de 80 vitamines et minéraux est la spécialité de Cronometer, et Nutrition MCP n'a aucune donnée de vitamines ni de minéraux — aucune vitamine. Ce qu'il suit, ce sont les calories, protéines, glucides, lipides, fibres, sucres totaux, caféine en milligrammes, sodium en option (à activer, avec une limite quotidienne), alcool en option, eau et poids. Tu peux quand même demander à ton IA une estimation approximative des micronutriments d'un repas, mais si une précision de niveau labo est essentielle, Cronometer est le meilleur choix.",
             },
             {
                 q: "Est-ce que Nutrition MCP est aussi précis que Cronometer ?",
