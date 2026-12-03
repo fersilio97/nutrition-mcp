@@ -1995,6 +1995,21 @@ describe("write-tool numeric bounds", () => {
         });
     });
 
+    test("weight tools and set_nutrition_goals read the profile once per call", async () => {
+        await withTools(null, async (call) => {
+            db.profileReads = [];
+            await call("get_weight_by_date_range", {
+                start_date: "2026-08-01",
+                end_date: "2026-08-07",
+            });
+            expect(db.profileReads.length).toBe(1);
+
+            db.profileReads = [];
+            await call("set_nutrition_goals", { daily_protein_g: 120 });
+            expect(db.profileReads.length).toBe(1);
+        });
+    });
+
     test("set_nutrition_goals rejects negatives and numeric(6,2) overflow", async () => {
         await withTools(null, async (call) => {
             expect(
