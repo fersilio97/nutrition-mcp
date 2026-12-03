@@ -3321,12 +3321,12 @@ export function registerTools(
             return withAnalytics(
                 "set_nutrition_goals",
                 async () => {
-                    const [existing, preferredUnit, profile] =
-                        await Promise.all([
-                            getNutritionGoals(userId),
-                            getPreferredWeightUnit(userId),
-                            getProfile(userId),
-                        ]);
+                    const [existing, profile] = await Promise.all([
+                        getNutritionGoals(userId),
+                        getProfile(userId),
+                    ]);
+                    const preferredUnit =
+                        preferredWeightUnitFromProfile(profile);
                     // The calorie mode: explicit, or implied by daily_calories
                     // exactly as before (a figure is fixed, null/0 follows the
                     // burn), otherwise whatever is stored.
@@ -4379,11 +4379,10 @@ export function registerTools(
             return withAnalytics(
                 "get_weight_today",
                 async () => {
-                    const [tz, weightPref] = await Promise.all([
-                        getUserTimezone(userId),
-                        getPreferredWeightUnit(userId),
-                    ]);
-                    const unit = weightPref ?? "kg";
+                    const profile = await getProfile(userId);
+                    const tz = timezoneFromProfile(profile) ?? "UTC";
+                    const unit =
+                        preferredWeightUnitFromProfile(profile) ?? "kg";
                     const entries = await getWeightByDate(
                         userId,
                         todayInTz(tz),
@@ -4436,11 +4435,10 @@ export function registerTools(
             return withAnalytics(
                 "get_weight_by_date",
                 async () => {
-                    const [tz, weightPref] = await Promise.all([
-                        getUserTimezone(userId),
-                        getPreferredWeightUnit(userId),
-                    ]);
-                    const unit = weightPref ?? "kg";
+                    const profile = await getProfile(userId);
+                    const tz = timezoneFromProfile(profile) ?? "UTC";
+                    const unit =
+                        preferredWeightUnitFromProfile(profile) ?? "kg";
                     const entries = await getWeightByDate(userId, date, tz);
                     if (entries.length === 0) {
                         return {
@@ -4491,11 +4489,10 @@ export function registerTools(
             return withAnalytics(
                 "get_weight_by_date_range",
                 async () => {
-                    const [tz, weightPref] = await Promise.all([
-                        getUserTimezone(userId),
-                        getPreferredWeightUnit(userId),
-                    ]);
-                    const unit = weightPref ?? "kg";
+                    const profile = await getProfile(userId);
+                    const tz = timezoneFromProfile(profile) ?? "UTC";
+                    const unit =
+                        preferredWeightUnitFromProfile(profile) ?? "kg";
                     const entries = await getWeightInRange(
                         userId,
                         start_date,
