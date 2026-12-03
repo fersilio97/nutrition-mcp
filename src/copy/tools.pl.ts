@@ -356,7 +356,7 @@ export const TOOLS_PL: ToolsDoc = {
         },
         log_active_calories: {
             description:
-                "Zapisz aktywne kalorie (z ćwiczeń), które zegarek pokazuje dla danego dnia — Garmin, Apple Watch, wszystko w aplikacji Zdrowie. Dodają się do celu kalorycznego tego dnia, a białko, węglowodany i tłuszcze rosną proporcjonalnie: 1800 + 300 aktywnych → 2100 kcal.",
+                "Zapisz aktywne kalorie (z ćwiczeń), które zegarek pokazuje dla danego dnia — Garmin, Apple Watch, wszystko w aplikacji Zdrowie. Dodają się do celu kalorycznego tego dnia, a białko pozostaje bez zmian, natomiast dodatkowe kcal trafiają w 80% do węglowodanów i w 20% do tłuszczów: 1800 + 300 aktywnych → 2100 kcal.",
             params: {
                 active_kcal:
                     "Łączna aktywna energia dnia w kcal. Ponowny zapis dla tego samego dnia ją zastępuje; 0 ją usuwa.",

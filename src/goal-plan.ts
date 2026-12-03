@@ -24,7 +24,7 @@ import {
     type BodyDetails,
     type WeighIn,
 } from "./body.js";
-import { adjustGoalsForActivity } from "./activity.js";
+import { adjustGoalsForActivity, macrosFromDeltaE } from "./activity.js";
 import type { Calibration, EnergyDay, ModelParams } from "./calibration.js";
 import type { DashboardDay } from "./dashboard-stats.js";
 import type { BodySex, NutritionGoals } from "./supabase.js";
@@ -577,12 +577,11 @@ export function goalFlags(i: FlagInput): GoalFlag[] {
     return out;
 }
 
-const round1 = (n: number) => Math.round(n * 10) / 10;
-
-/** The macro targets for a day under a derived calorie goal. The stored
- *  targets are for an inactive day at the planned rate (`baseKcal`, active 0);
- *  protein stays put and carbs and fat follow the day's calories, so a deficit
- *  or an active day never silently cuts protein. */
+/** The macro targets for a day under a derived calorie goal (formulas.md A1).
+ *  The stored targets are for the base day (`baseKcal`, active 0). Protein
+ *  stays put; the day's extra kcal ΔE = totalKcal − baseKcal go 20% to fat and
+ *  80% to carbs (see macrosFromDeltaE), so a deficit or an active day never
+ *  silently cuts protein. */
 export function scaleDerivedMacros(
     macros: {
         protein_g: number | null;
@@ -596,13 +595,7 @@ export function scaleDerivedMacros(
     carbs_g: number | null;
     fat_g: number | null;
 } {
-    const factor = baseKcal > 0 ? totalKcal / baseKcal : 1;
-    const scale = (v: number | null) => (v == null ? null : round1(v * factor));
-    return {
-        protein_g: macros.protein_g,
-        carbs_g: scale(macros.carbs_g),
-        fat_g: scale(macros.fat_g),
-    };
+    return macrosFromDeltaE(macros, totalKcal - baseKcal);
 }
 
 export interface RecommendedRates {

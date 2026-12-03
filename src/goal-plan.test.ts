@@ -672,7 +672,7 @@ describe("derived goals in the dashboard payload", () => {
         }
     });
 
-    test("protein holds while carbs and fat follow the day's calories", () => {
+    test("protein holds; the day's extra kcal go 80% carbs, 20% fat (A1)", () => {
         const p = payloadFor({
             calorie_goal_mode: "rate",
             weight_rate_g_per_day: -70,
@@ -682,9 +682,9 @@ describe("derived goals in the dashboard payload", () => {
         });
         const row = p.daily.find((r) => (r.active_kcal ?? 0) > 0)!;
         expect(row.goal_protein_g).toBe(150);
-        const factor = row.goal_calories! / row.goal_base_calories!;
-        expect(row.goal_carbs_g).toBeCloseTo(200 * factor, 0);
-        expect(row.goal_fat_g).toBeCloseTo(60 * factor, 0);
+        const dE = row.goal_calories! - row.goal_base_calories!;
+        expect(row.goal_carbs_g).toBeCloseTo(200 + (0.8 * dE) / 4, 1);
+        expect(row.goal_fat_g).toBeCloseTo(60 + (0.2 * dE) / 9, 1);
     });
 
     test("the user's kcal/g reaches the goal and the balance together", () => {

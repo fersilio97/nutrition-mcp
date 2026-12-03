@@ -73,9 +73,12 @@ Rules:
   number. A legacy row with no mode: a stored number means Fixed, none means Burn.
 - Today's `rate`, today's `f` and today's calibration offset apply to every
   row, past days included, so a past day's goal moves when they change.
-- **Macros.** Burn, Rate and By date: protein stays at its target; carbs and
-  fat scale by `goal_d ÷ base_d`, where `base_d` is the same formula with
-  `A = 0`. Fixed: all three macros scale by `(typed + A_d) ÷ typed`.
+- **Macros (A1, built).** `base_d` = the day's goal with `A = 0` (Fixed: the
+  typed goal); `ΔE = goal_d − base_d` (≥ 0). Protein stays at its target.
+  `fat_d = fat_target + 0.20 × ΔE ÷ 9`; `carbs_d = carbs_target + 0.80 × ΔE ÷ 4`.
+  A null target's share goes to the other one; both null stay null. Round to
+  0.1 g. All modes (`macrosFromDeltaE`, `src/activity.ts`). Worked: 1,800 base,
+  +300 active, targets 135/180/60 g → 135 g protein, 240 g carbs, 66.7 g fat.
 - **MCP fallback.** If the dashboard payload cannot be built, the tools use
   `BMR ÷ 0.9 + the day's own active` (`withBurnDefault`, `breakEvenKcal`).
 
@@ -357,6 +360,7 @@ Found by the nutritionist review on 2026-11-21 against commit a7d8721.
 
 | Formula | Code |
 | --- | --- |
+| Macros from ΔE | `src/activity.ts`: `macrosFromDeltaE` (used by `scaleDerivedMacros` and `adjustGoalsForActivity`) |
 | Goal, rate, f, A, trend weight, checks, macros | `src/goal-plan.ts`: `goalKcal`, `planRate`, `tefRatio`, `activeAverage`, `activeAverageDetail`, `activeOutliers`, `goalActiveKcal`, `trendWeightToday`, `waterSwing`, `goalFlags`, `recommendedRates`, `scaleDerivedMacros`, `applyDerivedGoals` |
 | BMR, TEF, burn, balance, weight slope | `src/body.ts`: `bmrMifflin`, `bmrFor`, `foodTef`, `dailyBurn`, `balanceGrams`, `weightSlope` |
 | Calibration | `src/calibration.ts`: `energyWindow`, `calibratedBaseline`, `buildCalibration`, `metabolismSeries` |
@@ -372,10 +376,6 @@ Approved by the user on 2026-11-22 after the nutritionist audit. Each one
 replaces the current rule once it ships; until then the code follows the
 sections above.
 
-- **A1 Macros (§1).** `base_d` = the day's goal with `A = 0` (Fixed: the typed
-  goal); `ΔE = goal_d − base_d` (≥ 0). Protein stays at its target.
-  `fat_d = fat_target + 0.20 × ΔE ÷ 9`; `carbs_d = carbs_target + 0.80 × ΔE ÷ 4`.
-  A null target's share goes to the other one. Round to 0.1 g. All modes.
 - **A2 Date goal not reachable (§9).** Red flag `date_unreachable`, shown
   first, By date only with days left > 0: fires when the needed rate is
   faster than the fastest safe rate (`recommendedRates`, at the steady A).

@@ -4904,7 +4904,7 @@ describe("activity-adjusted goals", () => {
             daily_fat_g: 60,
         }) as NutritionGoals;
 
-    test("log_active_calories raises the day's goal and scales macros", async () => {
+    test("log_active_calories raises the day's goal and adds ΔE to carbs and fat", async () => {
         db.goals = baseGoals();
         await withTools(null, async (call) => {
             const logged = await call("log_active_calories", {
@@ -4925,9 +4925,10 @@ describe("activity-adjusted goals", () => {
             };
             expect(sc.active_kcal).toBe(300);
             expect(sc.goals.calories).toBe(2100);
-            expect(sc.goals.protein_g).toBe(157.5);
-            expect(sc.goals.carbs_g).toBe(210);
-            expect(sc.goals.fat_g).toBe(70);
+            // A1: protein held; ΔE 300 → carbs +60 g, fat +6.7 g.
+            expect(sc.goals.protein_g).toBe(135);
+            expect(sc.goals.carbs_g).toBe(240);
+            expect(sc.goals.fat_g).toBe(66.7);
             expect(sc.base_goals?.calories).toBe(1800);
             expect(textOf(r)).toContain("1,800 + 300 active");
         });

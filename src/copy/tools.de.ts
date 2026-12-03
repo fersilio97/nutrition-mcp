@@ -366,7 +366,7 @@ export const TOOLS_DE: ToolsDoc = {
         },
         log_active_calories: {
             description:
-                "Erfasse die aktiven (Trainings-)Kalorien, die deine Uhr für einen Tag meldet — Garmin, Apple Watch, alles in Apple Health. Sie kommen auf das Kalorienziel des Tages, und Protein, Kohlenhydrate und Fett wachsen anteilig mit: 1.800 + 300 aktiv → 2.100 kcal.",
+                "Erfasse die aktiven (Trainings-)Kalorien, die deine Uhr für einen Tag meldet — Garmin, Apple Watch, alles in Apple Health. Sie kommen auf das Kalorienziel des Tages, und das Protein bleibt gleich, die zusätzlichen kcal gehen zu 80 % an Kohlenhydrate und zu 20 % an Fett: 1.800 + 300 aktiv → 2.100 kcal.",
             params: {
                 active_kcal:
                     "Die gesamte aktive Energie des Tages in kcal. Ein erneuter Eintrag für denselben Tag ersetzt ihn; 0 löscht ihn.",

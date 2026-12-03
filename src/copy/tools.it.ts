@@ -369,7 +369,7 @@ export const TOOLS_IT: ToolsDoc = {
         },
         log_active_calories: {
             description:
-                "Registra le calorie attive (di allenamento) che il tuo orologio segna per un giorno — Garmin, Apple Watch, qualsiasi cosa in Salute. Si sommano all'obiettivo calorico di quel giorno, e proteine, carboidrati e grassi crescono in proporzione: 1.800 + 300 attive → 2.100 kcal.",
+                "Registra le calorie attive (di allenamento) che il tuo orologio segna per un giorno — Garmin, Apple Watch, qualsiasi cosa in Salute. Si sommano all'obiettivo calorico di quel giorno, e le proteine restano fisse mentre le kcal in più vanno per l'80% ai carboidrati e per il 20% ai grassi: 1.800 + 300 attive → 2.100 kcal.",
             params: {
                 active_kcal:
                     "L'energia attiva totale del giorno in kcal. Registrare di nuovo lo stesso giorno la sostituisce; 0 la cancella.",

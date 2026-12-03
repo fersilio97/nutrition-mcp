@@ -366,7 +366,7 @@ export const TOOLS_NL: ToolsDoc = {
         },
         log_active_calories: {
             description:
-                "Leg de actieve (sport)calorieën vast die je horloge voor een dag meldt — Garmin, Apple Watch, alles in Apple Gezondheid. Ze komen bij het caloriedoel van die dag, en eiwit, koolhydraten en vet groeien naar verhouding mee: 1.800 + 300 actief → 2.100 kcal.",
+                "Leg de actieve (sport)calorieën vast die je horloge voor een dag meldt — Garmin, Apple Watch, alles in Apple Gezondheid. Ze komen bij het caloriedoel van die dag, en eiwit blijft gelijk terwijl de extra kcal voor 80% naar koolhydraten en voor 20% naar vet gaan: 1.800 + 300 actief → 2.100 kcal.",
             params: {
                 active_kcal:
                     "De totale actieve energie van de dag in kcal. Dezelfde dag opnieuw loggen vervangt hem; 0 wist hem.",
