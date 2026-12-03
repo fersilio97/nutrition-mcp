@@ -157,6 +157,34 @@ export const authenticateIngestToken = async (c: Context, next: Next) => {
     await next();
 };
 
+// Bearer auth for a fixed service token held in the environment (not in the
+// database): `resolve` maps the presented token to the one user it is scoped to,
+// or null. Same failure shape and strike accounting as authenticateIngestToken,
+// so a guessing client is shed by banRepeatAuthFailures. `resolve` is expected
+// to compare in constant time.
+export const authenticateServiceToken =
+    (resolve: (token: string) => string | null) =>
+    async (c: Context, next: Next) => {
+        const authHeader = c.req.header("Authorization");
+        const token = authHeader?.startsWith("Bearer ")
+            ? authHeader.substring(7).trim()
+            : "";
+        const userId = token ? resolve(token) : null;
+        if (!userId) {
+            noteAuthFailure(getClientIp(c));
+            return c.json(
+                {
+                    error: "invalid_token",
+                    error_description: "Token missing or invalid.",
+                },
+                401,
+            );
+        }
+        clearAuthFailures(getClientIp(c));
+        c.set("userId", userId);
+        await next();
+    };
+
 // Sheds clients that have failed authentication many times in a row — in
 // practice an abandoned MCP client retrying a dead token indefinitely. Runs
 // ahead of authenticateBearer so a banned IP costs one Map lookup instead of a
