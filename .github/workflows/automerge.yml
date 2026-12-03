@@ -10,6 +10,9 @@
 #   act     merge; or send the findings back to the implementer as an
 #           `@claude` comment (max 2 rounds); or, ONLY for business questions,
 #           label `👤 needs-you`. Technical decisions never go to the owner.
+#   ci-failed  CI went red on a claude/* PR: the failing output goes back to
+#           the implementer as `@claude` (max 2 rounds, then hold + owner),
+#           so a red PR never just sits there (ci-failed.sh).
 
 name: Auto-merge Claude PRs
 
@@ -204,3 +207,52 @@ jobs:
                   MSG: "PR #${{ needs.gate.outputs.pr }}: ${{ needs.gate.outputs.action }} handled"
                   STATE: ${{ job.status }}
               run: bash .github/scripts/emit-event.sh release "$STATE" "$MSG"
+
+    ci-failed:
+        if: >-
+            vars.AUTONOMY_PAUSED != 'true' &&
+            github.event.workflow_run.conclusion == 'failure' &&
+            github.event.workflow_run.event == 'pull_request' &&
+            startsWith(github.event.workflow_run.head_branch, 'claude/')
+        runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
+        timeout-minutes: 5
+        permissions:
+            contents: read
+            actions: read
+            pull-requests: read
+        steps:
+            - name: Checkout default branch (scripts)
+              uses: actions/checkout@v5
+              with:
+                  fetch-depth: 1
+                  persist-credentials: false
+
+            - name: Find PR and the failing output
+              id: find
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  BRANCH: ${{ github.event.workflow_run.head_branch }}
+                  RUN_ID: ${{ github.event.workflow_run.id }}
+              run: |
+                  echo "pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number -q '.[0].number')" >> "$GITHUB_OUTPUT"
+                  gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --log-failed > "$RUNNER_TEMP/ci-failed.log" 2>/dev/null || true
+
+            - name: Send it back to the implementer
+              if: steps.find.outputs.pr != ''
+              env:
+                  # The owner's PAT: an `@claude` comment made with it re-triggers claude.yml.
+                  GH_TOKEN: ${{ secrets.LOOP_PAT || github.token }}
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  PR: ${{ steps.find.outputs.pr }}
+                  SHA: ${{ github.event.workflow_run.head_sha }}
+                  LOG_FILE: ${{ runner.temp }}/ci-failed.log
+              run: bash .github/scripts/ci-failed.sh
+
+            - name: Report to AI Office
+              if: always() && steps.find.outputs.pr != ''
+              continue-on-error: true
+              env:
+                  HUB_AGENT_TOKEN: ${{ secrets.HUB_AGENT_TOKEN }}
+                  MSG: "PR #${{ steps.find.outputs.pr }}: CI failed, sent back to the implementer"
+                  STATE: ${{ job.status }}
+              run: bash .github/scripts/emit-event.sh gate "$STATE" "$MSG"
