@@ -2698,6 +2698,52 @@ describe("set_alcohol_tracking", () => {
         await client.close();
         await server.close();
     });
+
+    test("Loom users are told to call 'plan' first; everyone else's text is untouched", async () => {
+        const saved = { ...process.env };
+        const descriptions = async (userId: string) => {
+            const server = new McpServer(
+                { name: "t", version: "0.0.0" },
+                { capabilities: { tools: {}, resources: {} } },
+            );
+            registerTools(server, userId, true, null);
+            const [ct, st] = InMemoryTransport.createLinkedPair();
+            const client = new Client({ name: "c", version: "0.0.0" });
+            await Promise.all([server.connect(st), client.connect(ct)]);
+            const { tools } = await client.listTools();
+            await client.close();
+            await server.close();
+            const d = (n: string) =>
+                tools.find((t) => t.name === n)?.description ?? "";
+            return { log: d("log_meal"), recipes: d("manage_recipes") };
+        };
+        try {
+            process.env.LOOM_URL = "http://loom.test";
+            process.env.LOOM_WORKSPACE = "ws1";
+            process.env.LOOM_TOKEN = "loom_x";
+            process.env.LOOM_USER_IDS = "u-loom";
+            const plain = await descriptions("u-plain");
+            const loom = await descriptions("u-loom");
+            for (const [base, text] of [
+                [plain.log, loom.log],
+                [plain.recipes, loom.recipes],
+            ] as const) {
+                // Non-Loom text is exactly the shared prefix of the Loom text.
+                expect(base).not.toContain("Loom");
+                expect(base).not.toContain("'plan'");
+                expect(text.startsWith(base)).toBe(true);
+                expect(text).toContain(
+                    "call manage_recipes 'plan' first and log the matching entry as `loom_items`",
+                );
+                expect(text).toContain("ask only if several entries fit");
+                expect(text).toContain("Google Calendar included");
+            }
+        } finally {
+            for (const k of Object.keys(process.env))
+                if (!(k in saved)) delete process.env[k];
+            Object.assign(process.env, saved);
+        }
+    });
 });
 
 // The completeness rule is only as good as its reach: it has to be on the two
