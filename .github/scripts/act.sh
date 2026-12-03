@@ -35,7 +35,8 @@ case "$ACTION" in
   deny)
     gh pr edit "$PR" --repo "$R" --add-label hold
     gh pr comment "$PR" --repo "$R" --body "The loop never merges these paths; left on hold."$'\n\n'"$REASON"
-    [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label blocked ;;
+    [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label blocked
+    bash "$here/notify-hub.sh" "PR #$PR needs your merge" "$title — it touches paths the loop never merges: $REASON" "$link" ;;
 
   review)
     v=$(jq -r '.verdict // empty' <<<"${VERDICT:-}" 2>/dev/null || true)
