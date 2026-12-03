@@ -98,6 +98,36 @@ export function derivedAdjustment(
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
+/** Share of the extra kcal (ΔE) that goes to fat; the rest goes to carbs. */
+export const DELTA_E_FAT_SHARE = 0.2;
+
+/** Macro targets for a day whose goal is `deltaKcal` above the base day
+ *  (formulas.md A1). Protein stays at its target; fat gets 20% of ΔE at
+ *  9 kcal/g and carbs 80% at 4 kcal/g. A null target's share goes to the
+ *  other one; both null stay null. Rounded to 0.1 g. */
+export function macrosFromDeltaE(
+    macros: {
+        protein_g: number | null;
+        carbs_g: number | null;
+        fat_g: number | null;
+    },
+    deltaKcal: number,
+): {
+    protein_g: number | null;
+    carbs_g: number | null;
+    fat_g: number | null;
+} {
+    const delta = Math.max(0, deltaKcal);
+    const { carbs_g: carbs, fat_g: fat } = macros;
+    const fatShare = fat == null ? 0 : carbs == null ? 1 : DELTA_E_FAT_SHARE;
+    return {
+        protein_g: macros.protein_g,
+        carbs_g:
+            carbs == null ? null : round1(carbs + ((1 - fatShare) * delta) / 4),
+        fat_g: fat == null ? null : round1(fat + (fatShare * delta) / 9),
+    };
+}
+
 export function adjustGoalsForActivity(
     goals: NutritionGoals | null,
     activeKcal: number | null | undefined,
@@ -116,14 +146,21 @@ export function adjustGoalsForActivity(
 
     const active = Math.round(activeKcal);
     const factor = (base + active) / base;
-    const scale = (v: number | null) => (v == null ? null : round1(v * factor));
+    const m = macrosFromDeltaE(
+        {
+            protein_g: goals.daily_protein_g,
+            carbs_g: goals.daily_carbs_g,
+            fat_g: goals.daily_fat_g,
+        },
+        active,
+    );
     return {
         goals: {
             ...goals,
             daily_calories: base + active,
-            daily_protein_g: scale(goals.daily_protein_g),
-            daily_carbs_g: scale(goals.daily_carbs_g),
-            daily_fat_g: scale(goals.daily_fat_g),
+            daily_protein_g: m.protein_g,
+            daily_carbs_g: m.carbs_g,
+            daily_fat_g: m.fat_g,
         },
         base: goals,
         activeKcal: active,

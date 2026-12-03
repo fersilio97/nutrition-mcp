@@ -3,6 +3,7 @@ import {
     adjustGoalsForActivity,
     checkActiveKcal,
     describeCalorieGoal,
+    macrosFromDeltaE,
     MAX_ACTIVE_KCAL,
 } from "./activity.js";
 import type { NutritionGoals } from "./supabase.js";
@@ -28,13 +29,14 @@ const goals = (over: Partial<NutritionGoals> = {}): NutritionGoals => ({
 });
 
 describe("adjustGoalsForActivity", () => {
-    test("adds all active kcal and scales macros proportionally", () => {
+    test("adds all active kcal; protein holds, extra kcal go 80/20 to carbs/fat", () => {
         const adj = adjustGoalsForActivity(goals(), 300);
         expect(adj.goals!.daily_calories).toBe(2100);
         expect(adj.factor).toBeCloseTo(2100 / 1800);
-        expect(adj.goals!.daily_protein_g).toBe(157.5);
-        expect(adj.goals!.daily_carbs_g).toBe(210);
-        expect(adj.goals!.daily_fat_g).toBe(70);
+        expect(adj.goals!.daily_protein_g).toBe(135);
+        // 180 + 0.8 × 300 ÷ 4 = 240; 60 + 0.2 × 300 ÷ 9 = 66.67 → 66.7
+        expect(adj.goals!.daily_carbs_g).toBe(240);
+        expect(adj.goals!.daily_fat_g).toBe(66.7);
         expect(adj.activeKcal).toBe(300);
         expect(adj.base!.daily_calories).toBe(1800);
     });
@@ -80,6 +82,70 @@ describe("adjustGoalsForActivity", () => {
         expect(g.daily_calories).toBe(1800);
         expect(g.daily_protein_g).toBe(135);
     });
+});
+
+describe("macrosFromDeltaE (formulas.md A1)", () => {
+    const cases: [
+        string,
+        {
+            protein_g: number | null;
+            carbs_g: number | null;
+            fat_g: number | null;
+        },
+        number,
+        {
+            protein_g: number | null;
+            carbs_g: number | null;
+            fat_g: number | null;
+        },
+    ][] = [
+        [
+            "ΔE 300",
+            { protein_g: 135, carbs_g: 180, fat_g: 60 },
+            300,
+            { protein_g: 135, carbs_g: 240, fat_g: 66.7 },
+        ],
+        [
+            "ΔE 0 changes nothing",
+            { protein_g: 135, carbs_g: 180, fat_g: 60 },
+            0,
+            { protein_g: 135, carbs_g: 180, fat_g: 60 },
+        ],
+        [
+            "negative ΔE is treated as 0",
+            { protein_g: 135, carbs_g: 180, fat_g: 60 },
+            -50,
+            { protein_g: 135, carbs_g: 180, fat_g: 60 },
+        ],
+        [
+            "null fat: carbs take its share (all 300 kcal ÷ 4)",
+            { protein_g: 135, carbs_g: 180, fat_g: null },
+            300,
+            { protein_g: 135, carbs_g: 255, fat_g: null },
+        ],
+        [
+            "null carbs: fat takes its share (all 300 kcal ÷ 9)",
+            { protein_g: 135, carbs_g: null, fat_g: 60 },
+            300,
+            { protein_g: 135, carbs_g: null, fat_g: 93.3 },
+        ],
+        [
+            "both null stay null",
+            { protein_g: 135, carbs_g: null, fat_g: null },
+            300,
+            { protein_g: 135, carbs_g: null, fat_g: null },
+        ],
+        [
+            "null protein stays null",
+            { protein_g: null, carbs_g: 100, fat_g: 50 },
+            450,
+            { protein_g: null, carbs_g: 190, fat_g: 60 },
+        ],
+    ];
+    for (const [name, input, delta, want] of cases)
+        test(name, () => {
+            expect(macrosFromDeltaE(input, delta)).toEqual(want);
+        });
 });
 
 describe("checkActiveKcal", () => {

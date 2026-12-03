@@ -943,7 +943,7 @@ const TOOLS_EN: ToolsDoc = {
         },
         log_active_calories: {
             description:
-                "Record the active (exercise) calories your watch reports for a day — Garmin, Apple Watch, anything in Apple Health. They're added to that day's calorie goal, and protein, carbs and fat scale with it: 1,800 + 300 active → 2,100 kcal.",
+                "Record the active (exercise) calories your watch reports for a day — Garmin, Apple Watch, anything in Apple Health. They're added to that day's calorie goal, and protein stays put while the extra kcal go 80% to carbs and 20% to fat: 1,800 + 300 active → 2,100 kcal.",
             params: {
                 active_kcal:
                     "The day's total active energy in kcal. Logging the same day again replaces it; 0 clears it.",

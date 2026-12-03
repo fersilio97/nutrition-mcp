@@ -654,9 +654,7 @@ function activityPayloadOf(adj: ActivityAdjustment, alcohol: AlcoholDisplay) {
 /** "\nCalorie goal today: 2,100 kcal (1,800 + 300 active)." — or "". */
 function activityLine(adj: ActivityAdjustment): string {
     if (!adj.base || !adj.activeKcal) return "";
-    if (adj.derived)
-        return `\nCalorie goal: ${describeCalorieGoal(adj)} — carbs and fat scaled ×${adj.factor.toFixed(2)}, protein held.`;
-    return `\nCalorie goal: ${describeCalorieGoal(adj)} — protein, carbs and fat scaled ×${adj.factor.toFixed(2)}.`;
+    return `\nCalorie goal: ${describeCalorieGoal(adj)} — protein held; the extra kcal go 80% to carbs, 20% to fat.`;
 }
 
 /** The goals in effect on `date`, active kcal included. Every mode — a typed
@@ -3717,7 +3715,7 @@ export function registerTools(
         {
             title: "Log Active Calories",
             description:
-                "Record the active (exercise) calories a watch or fitness app reports for one day — e.g. Garmin Connect, Apple Health's Active Energy, Apple Watch Move. Every active kcal is added to that day's calorie goal, and the protein, carbs and fat goals scale by the same ratio (1,800 + 300 active → 2,100 kcal, macros ×1.17). The figure is the day's running TOTAL, not an increment: calling again for the same date replaces it, so pass the latest total the device shows. Pass 0 to clear a day. Use active calories only — never total/resting energy, which would double count the baseline. If the user would rather sync automatically from their iPhone, use setup_activity_sync instead.",
+                "Record the active (exercise) calories a watch or fitness app reports for one day — e.g. Garmin Connect, Apple Health's Active Energy, Apple Watch Move. Every active kcal is added to that day's calorie goal, and the extra kcal are split across the macro goals with protein held: 80% to carbs (4 kcal/g), 20% to fat (9 kcal/g) (1,800 + 300 active → 2,100 kcal, +60 g carbs, +6.7 g fat). The figure is the day's running TOTAL, not an increment: calling again for the same date replaces it, so pass the latest total the device shows. Pass 0 to clear a day. Use active calories only — never total/resting energy, which would double count the baseline. If the user would rather sync automatically from their iPhone, use setup_activity_sync instead.",
             annotations: {
                 readOnlyHint: false,
                 destructiveHint: false,
