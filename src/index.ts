@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import { createOAuthRouter } from "./oauth.js";
 import { createActivitySyncRouter } from "./activity-sync.js";
+import { createSummaryRouter } from "./summary-api.js";
 import {
     createDashboardRouter,
     dashboardEnabled,
@@ -203,6 +204,11 @@ if (dashboardEnabled()) {
 // Active-calorie ingest for the iOS Shortcut (src/activity-sync.ts). Its own
 // long-lived token, not OAuth — see authenticateIngestToken.
 app.route("/", createActivitySyncRouter());
+
+// Read-only daily totals for Life Hub (src/summary-api.ts). Env service token
+// scoped to one user; every request is a 401 until SUMMARY_TOKEN/SUMMARY_USER_ID
+// are set.
+app.route("/", createSummaryRouter());
 
 // MCP endpoint (protected). banRepeatAuthFailures runs first so a client stuck
 // in a failed-auth retry loop is rejected before any token verification.
