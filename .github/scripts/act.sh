@@ -25,9 +25,43 @@ feedback() { # $1 = markdown with the problems
   gh pr comment "$PR" --repo "$R" --body "@claude <!-- ai-review:changes round $((rounds + 1)) -->"$'\n'"Independent review, round $((rounds + 1)) of $MAX_ROUNDS. Fix these on this branch, run the verify command, and push:"$'\n\n'"$1"
 }
 
+# Merge, and never fail silently: a PR that conflicts with main goes back to the
+# implementer (at most MAX_ROUNDS, then hold + owner); any other merge failure is
+# put to the owner with its link. Before this, a conflicting PR just sat open.
+merge() {
+  local rc=0 state=UNKNOWN conflicts n
+  bash "$here/merge-pr.sh" "$PR" || rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  for _ in 1 2 3 4 5 6; do  # GitHub computes mergeability lazily: UNKNOWN at first
+    state=$(gh pr view "$PR" --repo "$R" --json mergeable -q .mergeable)
+    [ "$state" != UNKNOWN ] && break
+    sleep 10
+  done
+  if [ "$state" != CONFLICTING ]; then
+    gh pr edit "$PR" --repo "$R" --add-label "👤 needs-you"
+    bash "$here/notify-hub.sh" "PR #$PR could not be merged" "$title — auto-merge failed (mergeable: $state). Merge it by hand or close it." "$link"
+    exit 1
+  fi
+  if gh pr view "$PR" --repo "$R" --json comments \
+      -q "[.comments[].body | select(contains(\"<!-- merge-conflict ${SHA}\"))] | length > 0" | grep -q true; then
+    echo "Already sent back for conflicts at $SHA"; exit 0
+  fi
+  conflicts=$(gh pr view "$PR" --repo "$R" --json comments -q '[.comments[].body | select(contains("<!-- merge-conflict "))] | length')
+  if [ "$conflicts" -ge "$MAX_ROUNDS" ]; then
+    gh pr edit "$PR" --repo "$R" --add-label hold --add-label "👤 needs-you"
+    gh pr comment "$PR" --repo "$R" --body "<!-- merge-conflict-gave-up ${SHA} -->"$'\n'"Still conflicts with the default branch after $MAX_ROUNDS attempts to resolve it; left on hold for you."
+    [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label blocked
+    bash "$here/notify-hub.sh" "PR #$PR has merge conflicts" "$title — the loop could not resolve them; merge main into it by hand or close it." "$link"
+    exit 0
+  fi
+  n=$((conflicts + 1))
+  gh pr comment "$PR" --repo "$R" --body "@claude <!-- merge-conflict ${SHA} round $n -->"$'\n'"This PR is approved and CI is green, but it conflicts with the default branch (round $n of $MAX_ROUNDS). Merge the default branch into this branch, resolve the conflicts keeping the intent of both sides, run the verify command, and push."
+  exit 0
+}
+
 case "$ACTION" in
   merge)
-    bash "$here/merge-pr.sh" "$PR" ;;
+    merge ;;
 
   rewrite)
     feedback "$REASON" ;;
@@ -45,7 +79,7 @@ case "$ACTION" in
     case "$v" in
       approve)
         gh pr comment "$PR" --repo "$R" --body "<!-- ai-review:approved ${SHA} -->"$'\n'"**Independent review: approved.** $summary"$'\n\n'"${findings:-No findings.}"
-        bash "$here/merge-pr.sh" "$PR" ;;
+        merge ;;
       changes)
         feedback "$summary"$'\n\n'"$findings" ;;
       business)
