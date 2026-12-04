@@ -682,7 +682,7 @@ async function effectiveGoals(
         // One day's goal never reads the Resting metabolism series, so skip
         // its 90-day span (+ calibration lookback): it grows with history.
         const payload = buildDashboardPayload(
-            await loadDashboardInputs(userId, span, undefined, false),
+            await loadDashboardInputs(userId, span, undefined, false, profile),
         );
         const row = payload.daily.find((d) => d.date === date);
         if (row?.goal_calories != null)
@@ -1231,12 +1231,19 @@ async function buildMealProgress(
     action: "logged" | "updated",
     alcohol: AlcoholDisplay,
     timer?: StepTimer,
+    knownProfile?: Profile | null,
 ) {
     return timer
         ? timer.time("progress", () =>
-              buildMealProgressUntimed(userId, meal, action, alcohol),
+              buildMealProgressUntimed(
+                  userId,
+                  meal,
+                  action,
+                  alcohol,
+                  knownProfile,
+              ),
           )
-        : buildMealProgressUntimed(userId, meal, action, alcohol);
+        : buildMealProgressUntimed(userId, meal, action, alcohol, knownProfile);
 }
 
 async function buildMealProgressUntimed(
@@ -1244,8 +1251,10 @@ async function buildMealProgressUntimed(
     meal: Meal,
     action: "logged" | "updated",
     alcohol: AlcoholDisplay,
+    knownProfile?: Profile | null,
 ) {
-    const profile = await getProfile(userId);
+    const profile =
+        knownProfile !== undefined ? knownProfile : await getProfile(userId);
     const tz = timezoneFromProfile(profile) ?? "UTC";
     const locale = localeFromProfile(profile) ?? "en";
     const mealDate = dateInTz(meal.logged_at, tz);
@@ -1649,8 +1658,11 @@ function drinkUnitLabel(unit: DrinkUnit): string {
 async function resolveWriteTimestamp(
     userId: string,
     raw: string | undefined,
-): Promise<{ iso: string | undefined; note: string }> {
-    const profile = await getProfile(userId);
+    knownProfile?: Profile | null,
+): Promise<{ iso: string | undefined; note: string; profile: Profile | null }> {
+    // `undefined` = not read yet; `null` is a real answer (no profiles row).
+    const profile =
+        knownProfile !== undefined ? knownProfile : await getProfile(userId);
     const tz = timezoneFromProfile(profile);
     const unsetTzNote = (value: string) =>
         `${JSON.stringify(value)} carries no UTC offset and this account has no timezone set, so it was read as UTC. Set one with set_timezone.`;
@@ -1660,7 +1672,7 @@ async function resolveWriteTimestamp(
             tz === null
                 ? "\n\nNote: this account has no timezone set, so today's date is being read in UTC — set one with set_timezone."
                 : "";
-        return { iso: undefined, note };
+        return { iso: undefined, note, profile };
     }
 
     let resolved;
@@ -1681,7 +1693,7 @@ async function resolveWriteTimestamp(
         resolved.usedProfileTimezone && tz === null
             ? `\n\nNote: ${unsetTzNote(raw)} Then re-check this entry.`
             : "";
-    return { iso: resolved.instant.toISOString(), note };
+    return { iso: resolved.instant.toISOString(), note, profile };
 }
 
 // Resolve the unit to use when WRITING a weight value: an explicit unit wins,
@@ -2065,8 +2077,9 @@ export function registerTools(
                     const timer = createStepTimer("log_meal");
                     let failure: unknown;
                     try {
-                        const { iso, note } = await timer.time("profile", () =>
-                            resolveWriteTimestamp(userId, args.logged_at),
+                        const { iso, note, profile } = await timer.time(
+                            "profile",
+                            () => resolveWriteTimestamp(userId, args.logged_at),
                         );
                         // Loom entries become items here, with server-side
                         // figures, ahead of any hand-estimated ones.
@@ -2131,6 +2144,7 @@ export function registerTools(
                                 "logged",
                                 alcohol,
                                 timer,
+                                profile,
                             );
 
                         return {
@@ -4001,8 +4015,10 @@ export function registerTools(
                     const timer = createStepTimer("update_meal");
                     let failure: unknown;
                     try {
-                        const { iso, note } = await timer.time("profile", () =>
-                            resolveWriteTimestamp(userId, fields.logged_at),
+                        const { iso, note, profile } = await timer.time(
+                            "profile",
+                            () =>
+                                resolveWriteTimestamp(userId, fields.logged_at),
                         );
                         const checkedItems =
                             fields.items === undefined
@@ -4037,6 +4053,7 @@ export function registerTools(
                                 "updated",
                                 alcohol,
                                 timer,
+                                profile,
                             );
                         return {
                             content: [
@@ -5241,6 +5258,7 @@ export function registerTools(
                     const { iso, note } = await resolveWriteTimestamp(
                         userId,
                         args.logged_at,
+                        profile,
                     );
                     const hour = Number(
                         new Intl.DateTimeFormat("en-GB", {
@@ -5267,6 +5285,8 @@ export function registerTools(
                         meal,
                         "logged",
                         alcohol,
+                        undefined,
+                        profile,
                     );
                     return text(
                         `${deduplicated ? "Meal already logged (idempotent retry):" : "Meal logged from recipe:"}\n${formatMeal(meal, alcohol)}${progressSection}${note}`,

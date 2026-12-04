@@ -450,8 +450,12 @@ export async function loadDashboardInputs(
     days: number,
     rawEnd?: string,
     withMetabolism = true,
+    knownProfile?: Profile | null,
 ): Promise<DashboardInputs> {
-    const profile = await getProfile(userId);
+    // A caller that already read the profile passes it down (null = "no row");
+    // only `undefined` means "fetch it".
+    const profile =
+        knownProfile !== undefined ? knownProfile : await getProfile(userId);
     const tz = timezoneFromProfile(profile) ?? "UTC";
     const today = todayInTz(tz);
     const end = clampEnd(rawEnd, today);
