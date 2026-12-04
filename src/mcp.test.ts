@@ -2010,6 +2010,36 @@ describe("write-tool numeric bounds", () => {
         });
     });
 
+    // log_meal used to read the profile in resolveWriteTimestamp,
+    // buildMealProgress and loadDashboardInputs (three `profiles` queries,
+    // p95 ~5.6 s). It is now read once and passed down. Goals are set and the
+    // timestamp is explicit so every step that could re-read it actually runs.
+    test("log_meal and update_meal read the profile once per call", async () => {
+        await withTools(null, async (call) => {
+            db.goals = goals();
+            const input = {
+                description: "oatmeal",
+                meal_type: "breakfast",
+                calories: 300,
+                logged_at: "2026-08-07T08:00:00Z",
+            };
+
+            db.profileReads = [];
+            const logged = await call("log_meal", input);
+            expect(textOf(logged)).not.toMatch(/^Error/);
+            expect(db.profileReads.length).toBe(1);
+            expect(logged.structuredContent?.has_goals).toBe(true);
+
+            db.profileReads = [];
+            const updated = await call("update_meal", {
+                id: db.meals[0]!.id,
+                calories: 350,
+            });
+            expect(updated.isError).toBeFalsy();
+            expect(db.profileReads.length).toBe(1);
+        });
+    });
+
     test("set_nutrition_goals rejects negatives and numeric(6,2) overflow", async () => {
         await withTools(null, async (call) => {
             expect(
@@ -4910,7 +4940,7 @@ describe("activity-adjusted goals", () => {
             const logged = await call("log_active_calories", {
                 active_kcal: 300,
             });
-            expect(logged.isError).toBeFalsy();
+            expect(textOf(logged)).not.toMatch(/^Error/);
             expect(textOf(logged)).toContain("2,100 kcal (1,800 + 300 active)");
             expect(db.activity.get(today())).toBe(300);
 
@@ -4971,7 +5001,7 @@ describe("activity-adjusted goals", () => {
             const logged = await call("log_active_calories", {
                 active_kcal: 300,
             });
-            expect(logged.isError).toBeFalsy();
+            expect(textOf(logged)).not.toMatch(/^Error/);
             // Once today has a figure it is used, even below the usual.
             expect(textOf(logged)).toContain("2,100 kcal (1,800 + 300 active)");
         });
