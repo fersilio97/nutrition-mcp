@@ -9,8 +9,10 @@ set -uo pipefail
 url="${HUB_URL:-https://hub.labucu.com}/api/agent/inbox"
 repo="${GITHUB_REPOSITORY#*/}"
 
-payload=$(jq -n --arg source "$repo" --arg title "$1" --arg body "$2"$'\n'"$3" \
-  '{source: $source, title: $title, body: $body, kind: "todo"}')
+# The URL goes in `link` (not the body): the inbox makes the title and an
+# "Open on GitHub" button of it, and clears the item once the issue/PR closes.
+payload=$(jq -n --arg source "$repo" --arg title "$1" --arg body "$2" --arg link "${3:-}" \
+  '{source: $source, title: $title, body: $body, link: $link, kind: "todo"}')
 curl -fsS -m 20 -X POST "$url" \
   -H "Authorization: Bearer $HUB_AGENT_TOKEN" -H 'Content-Type: application/json' \
   -d "$payload" >/dev/null \

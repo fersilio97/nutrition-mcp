@@ -6,7 +6,7 @@ set -euo pipefail
 pr="$1"; R="$GITHUB_REPOSITORY"
 
 if ! gh pr merge "$pr" --repo "$R" --merge --delete-branch; then
-  sleep 10
+  sleep "${MERGE_RETRY_SLEEP:-10}"
   [ "$(gh pr view "$pr" --repo "$R" --json state -q .state)" = "MERGED" ] \
     || { echo "::error::merge of #$pr failed"; exit 1; }
   echo "#$pr was merged by another run"
