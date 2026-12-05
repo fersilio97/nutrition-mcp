@@ -1,3 +1,8 @@
+import {
+    issueDeleteToken,
+    consumeDeleteToken,
+    DELETE_TOKEN_TTL_MS,
+} from "./delete-confirmation.js";
 import type { Recipe, RecipeDraft } from "./recipes.js";
 import { itemForRecipe } from "./loom-food.js";
 import { test, expect, describe, mock, beforeEach, afterAll } from "bun:test";
@@ -3113,19 +3118,90 @@ describe("delete_account analytics", () => {
     const rowsFor = (tool: string) =>
         db.analyticsRows.filter((r) => r.tool_name === tool);
 
+    const tokenFrom = (text: string) =>
+        /confirmation_token="([0-9A-F]+)"/.exec(text)![1]!;
+
+    test("confirm:true without a valid token deletes nothing and issues one", async () => {
+        await withTools(null, async (call) => {
+            const first = textOf(
+                await call("delete_account", { confirm: true }),
+            );
+            expect(first).toContain("Nothing was deleted");
+            expect(first).toContain("export_all_data");
+            const bad = textOf(
+                await call("delete_account", {
+                    confirm: true,
+                    confirmation_token: "DEADBEEF",
+                }),
+            );
+            expect(bad).toContain("invalid, expired or already used");
+        });
+        expect(db.accountWipes).toBe(0);
+        expect(rowsFor("delete_account").every((r) => r.user_id === "u1")).toBe(
+            true,
+        );
+    });
+
+    test("the token deletes once, then is spent", async () => {
+        await withTools(null, async (call) => {
+            const token = tokenFrom(
+                textOf(await call("delete_account", { confirm: true })),
+            );
+            expect(
+                textOf(
+                    await call("delete_account", {
+                        confirm: true,
+                        confirmation_token: token,
+                    }),
+                ),
+            ).toContain("permanently deleted");
+            expect(db.accountWipes).toBe(1);
+            expect(
+                textOf(
+                    await call("delete_account", {
+                        confirm: true,
+                        confirmation_token: token,
+                    }),
+                ),
+            ).toContain("Nothing was deleted");
+            expect(db.accountWipes).toBe(1);
+        });
+    });
+
+    test("an expired token deletes nothing", () => {
+        const t0 = 1_000_000;
+        const token = issueDeleteToken("u1", t0);
+        expect(
+            consumeDeleteToken("u1", token, t0 + DELETE_TOKEN_TTL_MS + 1),
+        ).toBe(false);
+        const live = issueDeleteToken("u1", t0);
+        expect(consumeDeleteToken("u2", live, t0 + 1)).toBe(false);
+        expect(consumeDeleteToken("u1", live, t0 + 1)).toBe(false);
+    });
+
     test("a completed deletion is recorded under the sentinel, not the user", async () => {
         await withTools(null, async (call) => {
-            expect(
+            const token = tokenFrom(
                 textOf(await call("delete_account", { confirm: true })),
+            );
+            expect(
+                textOf(
+                    await call("delete_account", {
+                        confirm: true,
+                        confirmation_token: token,
+                    }),
+                ),
             ).toContain("permanently deleted");
         });
 
         expect(db.accountWipes).toBe(1);
         const rows = rowsFor("delete_account");
-        expect(rows).toHaveLength(1);
-        expect(rows[0]!.user_id).toBe(DELETED_ACCOUNT_ANALYTICS_ID);
-        expect(rows[0]!.success).toBe(true);
-        expect(db.analyticsRows.some((r) => r.user_id === "u1")).toBe(false);
+        // Two calls: the token request (still the real user, and wiped by
+        // deleteAllUserData in production) then the completed deletion.
+        expect(rows).toHaveLength(2);
+        expect(rows[0]!.user_id).toBe("u1");
+        expect(rows[1]!.user_id).toBe(DELETED_ACCOUNT_ANALYTICS_ID);
+        expect(rows[1]!.success).toBe(true);
     });
 
     test("a cancelled deletion stays attributed to the user", async () => {

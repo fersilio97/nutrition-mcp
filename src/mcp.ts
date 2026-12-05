@@ -27,6 +27,7 @@ import {
     type LoomItemRef,
 } from "./loom-client.js";
 import type { Context } from "hono";
+import { issueDeleteToken, consumeDeleteToken } from "./delete-confirmation.js";
 import {
     insertMeal,
     getMealsByDate,
@@ -5947,7 +5948,7 @@ export function registerTools(
         {
             title: "Delete Account",
             description:
-                "Permanently delete the user's account and all associated data (meals, tokens, auth). This action is irreversible. Always confirm with the user before calling this tool.",
+                "Permanently delete the user's account and all associated data (meals, tokens, auth). This action is irreversible. Two steps: call with confirm=true to receive a confirmation code (valid 5 minutes, single use; nothing is deleted yet), show it to the user, mention export_all_data, and only after the user explicitly agrees call again with confirm=true and that confirmation_token.",
             annotations: {
                 readOnlyHint: false,
                 destructiveHint: true,
@@ -5958,14 +5959,38 @@ export function registerTools(
                 confirm: z
                     .boolean()
                     .describe(
-                        "Must be true to confirm deletion. Always ask the user for explicit confirmation before setting this to true.",
+                        "true to start or complete deletion; false cancels. Deletion never happens without a valid confirmation_token.",
+                    ),
+                confirmation_token: z
+                    .string()
+                    .optional()
+                    .describe(
+                        "The code returned by the first call. Pass it only after the user has explicitly confirmed.",
                     ),
             }),
         },
-        async ({ confirm }) => {
+        async ({ confirm, confirmation_token }) => {
+            // Consumed up front so the analytics identity below knows whether
+            // the account was really wiped.
+            const authorized =
+                confirm && consumeDeleteToken(userId, confirmation_token);
             return withAnalytics(
                 "delete_account",
                 async () => {
+                    if (confirm && !authorized) {
+                        const token = issueDeleteToken(userId);
+                        const note = confirmation_token
+                            ? "The confirmation code was invalid, expired or already used. "
+                            : "";
+                        return {
+                            content: [
+                                {
+                                    type: "text",
+                                    text: `${note}Nothing was deleted. Deleting the account permanently erases all data and cannot be undone; suggest export_all_data first. If the user really wants this, ask them to confirm, then call delete_account again with confirm=true and confirmation_token="${token}" (valid for 5 minutes, single use).`,
+                                },
+                            ],
+                        };
+                    }
                     if (!confirm) {
                         return {
                             content: [
@@ -5992,7 +6017,7 @@ export function registerTools(
                 // (nothing deleted) still belongs to the real user.
                 {
                     ...analytics,
-                    userId: confirm ? DELETED_ACCOUNT_ANALYTICS_ID : userId,
+                    userId: authorized ? DELETED_ACCOUNT_ANALYTICS_ID : userId,
                 },
             );
         },
