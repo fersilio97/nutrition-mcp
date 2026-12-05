@@ -6,6 +6,7 @@ import {
     storeAuthCode,
     consumeAuthCode,
     signUpUser,
+    AuthFailure,
     signInUser,
     signInWithGoogleIdToken,
     storeRefreshToken,
@@ -232,7 +233,12 @@ export const OAUTH_PATHS = [
     "/token",
 ] as const;
 
-export function createOAuthRouter() {
+export function createOAuthRouter(
+    auth: {
+        signInUser: typeof signInUser;
+        signUpUser: typeof signUpUser;
+    } = { signInUser, signUpUser },
+) {
     const oauth = new Hono();
 
     // Per-IP rate limit across all OAuth endpoints — these are unauthenticated,
@@ -343,15 +349,28 @@ export function createOAuthRouter() {
 
         let userId: string;
         try {
-            // Try sign-in first; if user doesn't exist, sign them up
+            // Sign in first. Only a credentials failure may fall through to
+            // sign-up (rate limits / outages must not create accounts), and
+            // sign-up refusing because the email exists means the password
+            // was wrong, not that sign-up failed.
             try {
-                userId = await signInUser(email, password);
-            } catch {
-                userId = await signUpUser(email, password);
+                userId = await auth.signInUser(email, password);
+            } catch (err) {
+                if (
+                    !(err instanceof AuthFailure) ||
+                    err.kind !== "invalid_credentials"
+                ) {
+                    throw err;
+                }
+                userId = await auth.signUpUser(email, password);
             }
         } catch (err: unknown) {
             const message =
-                err instanceof Error ? err.message : "Authentication failed";
+                err instanceof AuthFailure && err.kind === "account_exists"
+                    ? LOGIN_ERRORS[entry.session.locale].wrongPassword
+                    : err instanceof Error
+                      ? err.message
+                      : "Authentication failed";
             return c.html(
                 await renderLoginPage(sessionId, entry.session, message),
                 400,

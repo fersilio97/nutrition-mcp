@@ -21,4 +21,6 @@ export const LOGIN_NL: LoginDoc = {
 export const LOGIN_ERRORS_NL: LoginErrors = {
     googleCancelled: "Inloggen met Google is geannuleerd. Probeer het opnieuw.",
     googleFailed: "Inloggen met Google is mislukt. Probeer het opnieuw.",
+    wrongPassword:
+        "Verkeerd wachtwoord voor dit e-mailadres. Controleer het en probeer het opnieuw.",
 };

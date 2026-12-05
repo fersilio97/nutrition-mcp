@@ -23,4 +23,6 @@ export const LOGIN_UK: LoginDoc = {
 export const LOGIN_ERRORS_UK: LoginErrors = {
     googleCancelled: "Вхід через Google скасовано. Спробуй ще раз.",
     googleFailed: "Не вдалося увійти через Google. Спробуй ще раз.",
+    wrongPassword:
+        "Неправильний пароль для цієї електронної пошти. Перевір його й спробуй ще раз.",
 };

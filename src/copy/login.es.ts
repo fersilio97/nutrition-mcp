@@ -22,4 +22,6 @@ export const LOGIN_ERRORS_ES: LoginErrors = {
     googleCancelled:
         "Se canceló el inicio de sesión con Google. Inténtalo de nuevo.",
     googleFailed: "El inicio de sesión con Google falló. Inténtalo de nuevo.",
+    wrongPassword:
+        "Contraseña incorrecta para este correo. Compruébala e inténtalo de nuevo.",
 };

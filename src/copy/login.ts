@@ -61,6 +61,7 @@ export interface LoginDoc {
 export interface LoginErrors {
     googleCancelled: string;
     googleFailed: string;
+    wrongPassword: string;
 }
 
 const EN: LoginDoc = {
@@ -97,6 +98,8 @@ export const LOGIN_ERRORS: Record<SiteLocale, LoginErrors> = {
     en: {
         googleCancelled: "Google sign-in was cancelled. Please try again.",
         googleFailed: "Google sign-in failed. Please try again.",
+        wrongPassword:
+            "Wrong password for this email. Please check it and try again.",
     },
     de: LOGIN_ERRORS_DE,
     es: LOGIN_ERRORS_ES,

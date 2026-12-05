@@ -517,7 +517,11 @@ test("every locale's Google sign-in errors are translated", () => {
     for (const locale of SITE_LOCALES) {
         if (locale === "en") continue;
         const errors = LOGIN_ERRORS[locale];
-        for (const kind of ["googleCancelled", "googleFailed"] as const) {
+        for (const kind of [
+            "googleCancelled",
+            "googleFailed",
+            "wrongPassword",
+        ] as const) {
             expect(
                 `${locale}.${kind}: ${errors[kind] === LOGIN_ERRORS.en[kind]}`,
             ).toBe(`${locale}.${kind}: false`);

@@ -37,6 +37,25 @@ export function getSupabase(): SupabaseClient {
 
 // ---------- Auth ----------
 
+/**
+ * Why a password sign-in / sign-up failed, in terms the login page can act on.
+ * Supabase answers a wrong password and an unknown email identically
+ * (`invalid_credentials`), so the two are only told apart by what sign-up then
+ * says: `account_exists` means the email is taken, i.e. the password was wrong.
+ */
+export type AuthFailureKind =
+    "invalid_credentials" | "account_exists" | "other";
+
+export class AuthFailure extends Error {
+    constructor(
+        readonly kind: AuthFailureKind,
+        message: string,
+    ) {
+        super(message);
+        this.name = "AuthFailure";
+    }
+}
+
 export async function signUpUser(
     email: string,
     password: string,
@@ -47,8 +66,21 @@ export async function signUpUser(
         password,
     });
 
-    if (error) throw new Error(error.message);
-    if (!data.user) throw new Error("Sign-up failed");
+    if (error) {
+        const exists =
+            error.code === "user_already_exists" ||
+            /already (been )?registered/i.test(error.message);
+        throw new AuthFailure(
+            exists ? "account_exists" : "other",
+            error.message,
+        );
+    }
+    if (!data.user) throw new AuthFailure("other", "Sign-up failed");
+    // With email confirmation on, Supabase hides an existing address by
+    // returning a fake user with no identities instead of an error.
+    if (data.user.identities && data.user.identities.length === 0) {
+        throw new AuthFailure("account_exists", "User already registered");
+    }
     return data.user.id;
 }
 
@@ -61,7 +93,15 @@ export async function signInUser(
         password,
     });
 
-    if (error) throw new Error(error.message);
+    if (error) {
+        const bad =
+            error.code === "invalid_credentials" ||
+            /invalid login credentials/i.test(error.message);
+        throw new AuthFailure(
+            bad ? "invalid_credentials" : "other",
+            error.message,
+        );
+    }
     return data.user.id;
 }
 
