@@ -17,6 +17,7 @@ import {
 import { handleMcp, closeMcpHandler } from "./mcp.js";
 import { startExportCleanup } from "./export.js";
 import {
+    checkDatabase,
     getLandingStats,
     getPatreonTokenStore,
     seedPatreonTokensFromEnv,
@@ -423,8 +424,23 @@ app.get("/favicon.ico", async (c) => {
     }
 });
 
-// Health check
-app.get("/health", (c) => c.text("ok"));
+// Health check. Reports unhealthy (503) when Supabase is unreachable or slower
+// than the timeout, so the platform check and the owner see a database outage
+// instead of a green probe over failing tool calls. The check is injectable so
+// the test needs no database.
+let healthCheck: () => Promise<boolean> = () => checkDatabase(2000);
+export function setHealthCheckForTest(fn: () => Promise<boolean>): void {
+    healthCheck = fn;
+}
+app.get("/health", async (c) => {
+    let ok = false;
+    try {
+        ok = await healthCheck();
+    } catch {
+        ok = false;
+    }
+    return ok ? c.text("ok") : c.text("database unavailable", 503);
+});
 
 // Error handler
 app.onError((_err, c) => {

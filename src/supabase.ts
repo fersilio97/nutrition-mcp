@@ -35,6 +35,24 @@ export function getSupabase(): SupabaseClient {
     return supabase;
 }
 
+/**
+ * Liveness probe for /health: true only when Supabase answers a query within
+ * `timeoutMs`. A HEAD request with no count returns no rows, so it reads no
+ * user data and is cheap enough for a 30s platform probe. Never throws.
+ */
+export async function checkDatabase(timeoutMs = 2000): Promise<boolean> {
+    try {
+        const { error } = await getSupabase()
+            .from("profiles")
+            .select("*", { head: true })
+            .limit(1)
+            .abortSignal(AbortSignal.timeout(timeoutMs));
+        return !error;
+    } catch {
+        return false;
+    }
+}
+
 // ---------- Auth ----------
 
 /**

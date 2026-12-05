@@ -11,7 +11,8 @@ import { test, expect, describe, afterEach } from "bun:test";
 process.env.OAUTH_CLIENT_ID ||= "test-client-id";
 process.env.OAUTH_CLIENT_SECRET ||= "test-client-secret";
 
-const { app, setShuttingDownForTest } = await import("./index.js");
+const { app, setShuttingDownForTest, setHealthCheckForTest } =
+    await import("./index.js");
 
 // The shutdown gate (src/index.ts) exists because closing the MCP handler while
 // Bun.serve keeps accepting turns every in-flight POST /mcp into a 500 that a
@@ -130,6 +131,33 @@ describe("the shutdown gate", () => {
         // never reaches the gate. This is what keeps the browser's preflight
         // from failing during a drain.
         expect(r.status).toBe(204);
+    });
+});
+
+describe("GET /health", () => {
+    afterEach(() => {
+        setHealthCheckForTest(async () => true);
+    });
+
+    test("returns 200 ok when the database check succeeds", async () => {
+        setHealthCheckForTest(async () => true);
+        const r = await app.request("http://x/health");
+        expect(r.status).toBe(200);
+        expect(await r.text()).toBe("ok");
+    });
+
+    test("returns 503 when the database check fails", async () => {
+        setHealthCheckForTest(async () => false);
+        const r = await app.request("http://x/health");
+        expect(r.status).toBe(503);
+    });
+
+    test("returns 503 when the database check throws", async () => {
+        setHealthCheckForTest(async () => {
+            throw new Error("boom");
+        });
+        const r = await app.request("http://x/health");
+        expect(r.status).toBe(503);
     });
 });
 
