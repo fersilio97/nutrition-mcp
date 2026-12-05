@@ -26,6 +26,8 @@ import { LOGIN_ERRORS, type LoginErrors } from "./copy/login.js";
 import { chromeFor } from "./copy/chrome.js";
 
 const SESSION_TTL_MS = 10 * 60 * 1000;
+// Same 8 s bound as the other outbound calls (foods, patreon).
+const GOOGLE_TIMEOUT_MS = 8000;
 
 interface OAuthSession {
     state: string;
@@ -495,6 +497,10 @@ export function createOAuthRouter(
                         redirect_uri: `${getBaseUrl(c)}/auth/google/callback`,
                         grant_type: "authorization_code",
                     }),
+                    // Bounded like every other outbound call: a stalled
+                    // connection must end in the googleFailed page, not a
+                    // blank one. The abort also rejects the body read below.
+                    signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
                 },
             );
 
@@ -507,10 +513,17 @@ export function createOAuthRouter(
                 return renderError("googleFailed");
             }
 
-            const userId = await signInWithGoogleIdToken(
-                tokenData.id_token,
-                rawNonce,
-            );
+            // supabase-js takes no abort signal here, so race a timer instead.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const userId = await Promise.race([
+                signInWithGoogleIdToken(tokenData.id_token, rawNonce),
+                new Promise<never>((_, reject) => {
+                    timer = setTimeout(
+                        () => reject(new Error("Google sign-in timed out")),
+                        GOOGLE_TIMEOUT_MS,
+                    );
+                }),
+            ]).finally(() => clearTimeout(timer));
 
             return finishAuthorization(c, sessionId, entry.session, userId);
         } catch {
