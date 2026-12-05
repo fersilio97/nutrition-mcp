@@ -25,4 +25,6 @@ export const LOGIN_ERRORS_PL: LoginErrors = {
     googleCancelled:
         "Logowanie przez Google zostało anulowane. Spróbuj ponownie.",
     googleFailed: "Logowanie przez Google nie powiodło się. Spróbuj ponownie.",
+    wrongPassword:
+        "Nieprawidłowe hasło dla tego adresu e-mail. Sprawdź je i spróbuj ponownie.",
 };

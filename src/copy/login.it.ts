@@ -21,4 +21,5 @@ export const LOGIN_IT: LoginDoc = {
 export const LOGIN_ERRORS_IT: LoginErrors = {
     googleCancelled: "L'accesso con Google è stato annullato. Riprova.",
     googleFailed: "L'accesso con Google non è riuscito. Riprova.",
+    wrongPassword: "Password errata per questa email. Controllala e riprova.",
 };

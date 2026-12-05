@@ -23,4 +23,6 @@ export const LOGIN_ERRORS_JA: LoginErrors = {
         "Googleでのサインインがキャンセルされました。もう一度お試しください。",
     googleFailed:
         "Googleでのサインインに失敗しました。もう一度お試しください。",
+    wrongPassword:
+        "このメールアドレスのパスワードが正しくありません。確認してもう一度お試しください。",
 };

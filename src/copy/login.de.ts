@@ -23,4 +23,6 @@ export const LOGIN_ERRORS_DE: LoginErrors = {
         "Die Anmeldung mit Google wurde abgebrochen. Bitte versuche es erneut.",
     googleFailed:
         "Die Anmeldung mit Google ist fehlgeschlagen. Bitte versuche es erneut.",
+    wrongPassword:
+        "Falsches Passwort für diese E-Mail-Adresse. Bitte prüfe es und versuche es erneut.",
 };

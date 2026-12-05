@@ -21,4 +21,6 @@ export const LOGIN_FR: LoginDoc = {
 export const LOGIN_ERRORS_FR: LoginErrors = {
     googleCancelled: "La connexion avec Google a été annulée. Réessaie.",
     googleFailed: "La connexion avec Google a échoué. Réessaie.",
+    wrongPassword:
+        "Mot de passe incorrect pour cet e-mail. Vérifie-le et réessaie.",
 };

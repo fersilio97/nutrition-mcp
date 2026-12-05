@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
 import crypto from "node:crypto";
 import { Hono } from "hono";
+import { AuthFailure } from "./supabase.js";
 import { OAUTH_PATHS, createOAuthRouter, renderLoginPage } from "./oauth.js";
 import { _resetBuckets } from "./rate-limit.js";
 
@@ -155,10 +156,10 @@ const OAUTH_METHODS: Record<(typeof OAUTH_PATHS)[number], string> = {
 
 // Mirrors how src/index.ts wires things up: the OAuth router is mounted at the
 // root (the OAuth paths are spec-fixed there) with /mcp as a sibling route.
-function buildTestApp() {
+function buildTestApp(auth?: Parameters<typeof createOAuthRouter>[0]) {
     let mcpHits = 0;
     const app = new Hono();
-    app.route("/", createOAuthRouter());
+    app.route("/", createOAuthRouter(auth));
     app.all("/mcp", (c) => {
         mcpHits++;
         return c.text("ok");
@@ -248,4 +249,93 @@ test("OAUTH_PATHS covers exactly the router's registered routes", () => {
     );
     expect([...registered].sort()).toEqual([...OAUTH_PATHS].sort());
     expect(Object.keys(OAUTH_METHODS).sort()).toEqual([...OAUTH_PATHS].sort());
+});
+
+// A returning user who mistypes their password must be told so, in their
+// locale — not shown the sign-up error — while a new email still signs up.
+async function startSession(app: Hono, locale: string, ip: string) {
+    const res = await fire(
+        app,
+        "GET",
+        `/authorize?response_type=code&client_id=${encodeURIComponent(process.env.OAUTH_CLIENT_ID!)}&redirect_uri=https://example.com/cb&state=xyz&locale=${locale}`,
+        ip,
+    );
+    const html = await res.text();
+    return html.match(/name="session_id"\s+value="([0-9a-f-]+)"/)![1]!;
+}
+
+function postApprove(app: Hono, sessionId: string, ip: string) {
+    return app.request("http://localhost/approve", {
+        method: "POST",
+        headers: {
+            "x-forwarded-for": ip,
+            "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({
+            session_id: sessionId,
+            email: "a@example.com",
+            password: "pw-123456",
+        }).toString(),
+    });
+}
+
+test("/approve: existing email with a wrong password shows the translated wrong-password message", async () => {
+    _resetBuckets();
+    const { app } = buildTestApp({
+        signInUser: async () => {
+            throw new AuthFailure(
+                "invalid_credentials",
+                "Invalid login credentials",
+            );
+        },
+        signUpUser: async () => {
+            throw new AuthFailure("account_exists", "User already registered");
+        },
+    });
+    const sessionId = await startSession(app, "de", "198.51.100.20");
+    const res = await postApprove(app, sessionId, "198.51.100.20");
+    expect(res.status).toBe(400);
+    const html = await res.text();
+    expect(html).toContain("Falsches Passwort");
+    expect(html).not.toContain("User already registered");
+});
+
+test("/approve: a new email still signs up", async () => {
+    _resetBuckets();
+    let signUps = 0;
+    const { app } = buildTestApp({
+        signInUser: async () => {
+            throw new AuthFailure(
+                "invalid_credentials",
+                "Invalid login credentials",
+            );
+        },
+        signUpUser: async () => {
+            signUps++;
+            return "new-user-id";
+        },
+    });
+    const sessionId = await startSession(app, "en", "198.51.100.21");
+    const res = await postApprove(app, sessionId, "198.51.100.21");
+    expect(signUps).toBe(1);
+    expect(res.status).not.toBe(400);
+});
+
+test("/approve: a non-credentials sign-in failure does not attempt sign-up", async () => {
+    _resetBuckets();
+    let signUps = 0;
+    const { app } = buildTestApp({
+        signInUser: async () => {
+            throw new AuthFailure("other", "Too many requests");
+        },
+        signUpUser: async () => {
+            signUps++;
+            return "x";
+        },
+    });
+    const sessionId = await startSession(app, "en", "198.51.100.22");
+    const res = await postApprove(app, sessionId, "198.51.100.22");
+    expect(signUps).toBe(0);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("Too many requests");
 });
