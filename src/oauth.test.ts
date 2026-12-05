@@ -141,6 +141,70 @@ test("a Google sign-in failure re-renders the error in the session's locale", as
     expect(errorHtml).not.toContain("Google sign-in failed");
 });
 
+// A stalled token endpoint must end in the googleFailed page rather than a
+// hung request. The fetch mock never resolves on its own; it only rejects when
+// the signal it was handed aborts, so the test fails if no signal is passed.
+test("a never-resolving Google token exchange times out into googleFailed", async () => {
+    _resetBuckets();
+    const { app } = buildTestApp();
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const prevId = process.env.GOOGLE_CLIENT_ID;
+    const prevSecret = process.env.GOOGLE_CLIENT_SECRET;
+    const realFetch = globalThis.fetch;
+    process.env.GOOGLE_CLIENT_ID = "g-id";
+    process.env.GOOGLE_CLIENT_SECRET = "g-secret";
+    let requestedMs = 0;
+    AbortSignal.timeout = ((ms: number) => {
+        requestedMs = ms;
+        return realTimeout(20); // keep the test fast
+    }) as typeof AbortSignal.timeout;
+    globalThis.fetch = ((_url: unknown, init?: RequestInit) =>
+        new Promise((_, reject) => {
+            init?.signal?.addEventListener("abort", () =>
+                reject(init.signal!.reason),
+            );
+        })) as unknown as typeof fetch;
+
+    try {
+        const authorizeRes = await fire(
+            app,
+            "GET",
+            `/authorize?response_type=code&client_id=${encodeURIComponent(process.env.OAUTH_CLIENT_ID!)}&redirect_uri=https://example.com/cb&state=xyz`,
+            "198.51.100.2",
+        );
+        const sessionId = (await authorizeRes.text()).match(
+            /name="session_id"\s+value="([0-9a-f-]+)"/,
+        )?.[1];
+        expect(sessionId).toBeTruthy();
+        // Sets the session's nonce, as the real flow does.
+        await fire(
+            app,
+            "GET",
+            `/authorize/google?session_id=${sessionId}`,
+            "198.51.100.2",
+        );
+
+        const res = await fire(
+            app,
+            "GET",
+            `/auth/google/callback?state=${sessionId}&code=abc`,
+            "198.51.100.2",
+        );
+        expect(requestedMs).toBe(8000);
+        expect(res.status).toBe(400);
+        const html = await res.text();
+        expect(html).toContain("error-banner");
+        expect(html).toContain("Google sign-in failed");
+    } finally {
+        AbortSignal.timeout = realTimeout;
+        globalThis.fetch = realFetch;
+        if (prevId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+        else process.env.GOOGLE_CLIENT_ID = prevId;
+        if (prevSecret === undefined) delete process.env.GOOGLE_CLIENT_SECRET;
+        else process.env.GOOGLE_CLIENT_SECRET = prevSecret;
+    }
+});
+
 // ---------- OAuth rate-limit scoping ----------
 
 // The HTTP method each OAuth path is registered with, so the table-driven test
