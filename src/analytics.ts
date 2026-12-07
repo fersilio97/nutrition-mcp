@@ -301,3 +301,99 @@ export async function withAnalytics<T>(
         } as T;
     }
 }
+
+/** Raw per-call rows are kept this long; the 30-day legacy-era gate needs less. */
+export const ANALYTICS_RETENTION_DAYS = 90;
+const ANALYTICS_SWEEP_BATCH = 500;
+const ANALYTICS_SWEEP_INTERVAL_MS = 6 * 60 * 60 * 1000; // every 6 hours
+// Upper bound on batches per sweep so one run cannot hog the table; a larger
+// backlog simply continues on the next tick.
+const ANALYTICS_SWEEP_MAX_BATCHES = 200;
+
+/** The slice of the Supabase client the sweep uses (stubbable in tests). */
+export interface AnalyticsSweepClient {
+    from(table: "tool_analytics"): {
+        select(columns: "id"): {
+            lt(
+                column: "invoked_at",
+                value: string,
+            ): {
+                limit(n: number): PromiseLike<{
+                    data: { id: string }[] | null;
+                    error: { message: string } | null;
+                }>;
+            };
+        };
+        delete(): {
+            in(
+                column: "id",
+                values: string[],
+            ): PromiseLike<{ error: { message: string } | null }>;
+        };
+    };
+}
+
+/**
+ * Delete tool_analytics rows older than `retentionDays`, in bounded batches
+ * (PostgREST cannot `delete … limit`, so each batch selects ids then deletes
+ * them), stopping at the first short page. Errors are logged, never thrown.
+ * Returns the number of rows deleted.
+ */
+export async function sweepOldAnalytics(
+    now: number = Date.now(),
+    retentionDays: number = ANALYTICS_RETENTION_DAYS,
+    client: AnalyticsSweepClient = getSupabase() as unknown as AnalyticsSweepClient,
+    batchSize: number = ANALYTICS_SWEEP_BATCH,
+): Promise<number> {
+    const cutoff = new Date(now - retentionDays * 86_400_000).toISOString();
+    let deleted = 0;
+    try {
+        for (let i = 0; i < ANALYTICS_SWEEP_MAX_BATCHES; i++) {
+            const { data, error } = await client
+                .from("tool_analytics")
+                .select("id")
+                .lt("invoked_at", cutoff)
+                .limit(batchSize);
+            if (error) {
+                console.warn("Analytics sweep: failed to list:", error.message);
+                break;
+            }
+            const ids = (data ?? []).map((r) => r.id);
+            if (ids.length === 0) break;
+            const { error: delErr } = await client
+                .from("tool_analytics")
+                .delete()
+                .in("id", ids);
+            if (delErr) {
+                console.warn(
+                    "Analytics sweep: failed to delete:",
+                    delErr.message,
+                );
+                break;
+            }
+            deleted += ids.length;
+            if (ids.length < batchSize) break;
+        }
+    } catch (e) {
+        console.warn("Analytics sweep failed:", e);
+    }
+    if (deleted > 0) {
+        console.log(`Analytics sweep: removed ${deleted} old row(s).`);
+    }
+    return deleted;
+}
+
+let analyticsSweepRunning = false;
+
+/** Start the periodic analytics retention sweep. Call once at startup. */
+export function startAnalyticsCleanup(): void {
+    const run = () => {
+        if (analyticsSweepRunning) return;
+        analyticsSweepRunning = true;
+        sweepOldAnalytics().finally(() => {
+            analyticsSweepRunning = false;
+        });
+    };
+    setInterval(run, ANALYTICS_SWEEP_INTERVAL_MS);
+    run();
+}
