@@ -2,7 +2,12 @@ import { test, expect } from "bun:test";
 import crypto from "node:crypto";
 import { Hono } from "hono";
 import { AuthFailure } from "./supabase.js";
-import { OAUTH_PATHS, createOAuthRouter, renderLoginPage } from "./oauth.js";
+import {
+    OAUTH_PATHS,
+    createOAuthRouter,
+    isRedirectUriAllowed,
+    renderLoginPage,
+} from "./oauth.js";
 import { _resetBuckets } from "./rate-limit.js";
 
 // createOAuthRouter() refuses to build without these; the values are never
@@ -114,7 +119,7 @@ test("a Google sign-in failure re-renders the error in the session's locale", as
     const authorizeRes = await fire(
         app,
         "GET",
-        `/authorize?response_type=code&client_id=${encodeURIComponent(process.env.OAUTH_CLIENT_ID!)}&redirect_uri=https://example.com/cb&state=xyz&locale=de`,
+        `/authorize?response_type=code&client_id=${encodeURIComponent(process.env.OAUTH_CLIENT_ID!)}&redirect_uri=https://claude.ai/api/mcp/auth_callback&state=xyz&code_challenge=abc&code_challenge_method=S256&locale=de`,
         "198.51.100.1",
     );
     expect(authorizeRes.status).toBe(200);
@@ -169,7 +174,7 @@ test("a never-resolving Google token exchange times out into googleFailed", asyn
         const authorizeRes = await fire(
             app,
             "GET",
-            `/authorize?response_type=code&client_id=${encodeURIComponent(process.env.OAUTH_CLIENT_ID!)}&redirect_uri=https://example.com/cb&state=xyz`,
+            `/authorize?response_type=code&client_id=${encodeURIComponent(process.env.OAUTH_CLIENT_ID!)}&redirect_uri=https://claude.ai/api/mcp/auth_callback&state=xyz&code_challenge=abc&code_challenge_method=S256`,
             "198.51.100.2",
         );
         const sessionId = (await authorizeRes.text()).match(
@@ -321,7 +326,7 @@ async function startSession(app: Hono, locale: string, ip: string) {
     const res = await fire(
         app,
         "GET",
-        `/authorize?response_type=code&client_id=${encodeURIComponent(process.env.OAUTH_CLIENT_ID!)}&redirect_uri=https://example.com/cb&state=xyz&locale=${locale}`,
+        `/authorize?response_type=code&client_id=${encodeURIComponent(process.env.OAUTH_CLIENT_ID!)}&redirect_uri=https://claude.ai/api/mcp/auth_callback&state=xyz&code_challenge=abc&code_challenge_method=S256&locale=${locale}`,
         ip,
     );
     const html = await res.text();
@@ -402,4 +407,127 @@ test("/approve: a non-credentials sign-in failure does not attempt sign-up", asy
     expect(signUps).toBe(0);
     expect(res.status).toBe(400);
     expect(await res.text()).toContain("Too many requests");
+});
+
+// --- redirect_uri allowlist and PKCE (account-takeover hardening) ---
+
+test("isRedirectUriAllowed accepts known client callbacks and loopback on any port", () => {
+    for (const ok of [
+        "https://claude.ai/api/mcp/auth_callback",
+        "https://claude.com/api/mcp/auth_callback",
+        "https://chatgpt.com/connector_platform_oauth_redirect",
+        "https://chatgpt.com/connector/oauth/abc123",
+        "https://vscode.dev/redirect",
+        "vscode://ms-vscode.mcp/callback",
+        "http://127.0.0.1:33418/",
+        "http://localhost:8080/cb",
+        "http://localhost/cb",
+        "http://[::1]:9000/cb",
+    ]) {
+        expect(isRedirectUriAllowed(ok, "")).toBe(true);
+    }
+});
+
+test("isRedirectUriAllowed rejects everything else, including lookalikes", () => {
+    for (const bad of [
+        "https://attacker.example/cb",
+        "https://example.com/cb",
+        "https://claude.ai/other",
+        "https://claude.ai.evil.example/api/mcp/auth_callback",
+        "https://claude.ai@evil.example/api/mcp/auth_callback",
+        "https://localhost/cb", // loopback is http only
+        "http://localhost.evil.example/cb",
+        "http://127.0.0.1.evil.example/cb",
+        "http://127.0.0.1:1/cb#frag",
+        "javascript:alert(1)",
+        "not a url",
+        "",
+    ]) {
+        expect(isRedirectUriAllowed(bad, "")).toBe(false);
+    }
+});
+
+test("OAUTH_REDIRECT_ALLOWLIST extends the allowlist (exact and trailing-*)", () => {
+    const extra = " https://app.example/cb , https://tools.example/oauth/* ";
+    expect(isRedirectUriAllowed("https://app.example/cb", extra)).toBe(true);
+    expect(isRedirectUriAllowed("https://app.example/cb2", extra)).toBe(false);
+    expect(isRedirectUriAllowed("https://tools.example/oauth/x", extra)).toBe(
+        true,
+    );
+    expect(isRedirectUriAllowed("https://tools.example/other", extra)).toBe(
+        false,
+    );
+    expect(isRedirectUriAllowed("https://app.example/cb", "")).toBe(false);
+});
+
+function authorizePath(params: Record<string, string | undefined>) {
+    const q = new URLSearchParams({
+        response_type: "code",
+        client_id: process.env.OAUTH_CLIENT_ID!,
+        state: "xyz",
+        ...params,
+    });
+    for (const [k, v] of Object.entries(params))
+        if (v === undefined) q.delete(k);
+    return `/authorize?${q.toString()}`;
+}
+
+const GOOD = {
+    redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+    code_challenge: "abc",
+    code_challenge_method: "S256",
+};
+
+test("/authorize: a redirect_uri off the allowlist is 400 invalid_request and creates no session", async () => {
+    _resetBuckets();
+    const { app } = buildTestApp();
+    const res = await fire(
+        app,
+        "GET",
+        authorizePath({ ...GOOD, redirect_uri: "https://attacker.example/cb" }),
+        "198.51.100.40",
+    );
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("invalid_request");
+});
+
+test("/authorize: loopback and known callbacks are accepted", async () => {
+    _resetBuckets();
+    const { app } = buildTestApp();
+    for (const redirect_uri of [
+        GOOD.redirect_uri,
+        "http://127.0.0.1:54321/cb",
+        "http://localhost:3000/callback",
+    ]) {
+        const res = await fire(
+            app,
+            "GET",
+            authorizePath({ ...GOOD, redirect_uri }),
+            "198.51.100.41",
+        );
+        expect(res.status).toBe(200);
+    }
+});
+
+test("/authorize: PKCE with S256 is required", async () => {
+    _resetBuckets();
+    const { app } = buildTestApp();
+    for (const override of [
+        { code_challenge: undefined },
+        { code_challenge_method: undefined },
+        { code_challenge_method: "plain" },
+        { code_challenge_method: "s256" },
+    ]) {
+        const res = await fire(
+            app,
+            "GET",
+            authorizePath({ ...GOOD, ...override }),
+            "198.51.100.42",
+        );
+        expect(res.status).toBe(400);
+        expect(((await res.json()) as { error: string }).error).toBe(
+            "invalid_request",
+        );
+    }
 });

@@ -29,6 +29,55 @@ const SESSION_TTL_MS = 10 * 60 * 1000;
 // Same 8 s bound as the other outbound calls (foods, patreon).
 const GOOGLE_TIMEOUT_MS = 8000;
 
+// redirect_uri allowlist. /register hands every caller the same shared client,
+// so the redirect target is the only thing stopping an attacker from sending a
+// victim to /authorize with their own callback and collecting the auth code.
+// Entries are exact strings, or a prefix when they end in "*" (the prefix must
+// include the full origin and a trailing "/", so it cannot match a lookalike
+// host). Loopback http URIs on any port are always accepted (RFC 8252 §7.3).
+// Self-hosters extend the list with OAUTH_REDIRECT_ALLOWLIST, comma-separated.
+export const DEFAULT_REDIRECT_ALLOWLIST: readonly string[] = [
+    "https://claude.ai/api/mcp/auth_callback",
+    "https://claude.com/api/mcp/auth_callback",
+    "https://chatgpt.com/connector_platform_oauth_redirect",
+    "https://chatgpt.com/connector/oauth/*",
+    "https://vscode.dev/redirect",
+    "vscode://*",
+    "vscode-insiders://*",
+];
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+export function isRedirectUriAllowed(
+    uri: string,
+    extra: string = process.env.OAUTH_REDIRECT_ALLOWLIST ?? "",
+): boolean {
+    let url: URL;
+    try {
+        url = new URL(uri);
+    } catch {
+        return false;
+    }
+    // Credentials in the authority ("https://claude.ai@evil/") and fragments
+    // (forbidden by RFC 6749 §3.1.2) are never legitimate.
+    if (url.username || url.password || url.hash) return false;
+    if (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname)) {
+        return true;
+    }
+    const entries = [
+        ...DEFAULT_REDIRECT_ALLOWLIST,
+        ...extra
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+    ];
+    return entries.some((entry) =>
+        entry.endsWith("*")
+            ? uri.startsWith(entry.slice(0, -1))
+            : uri === entry,
+    );
+}
+
 interface OAuthSession {
     state: string;
     redirectUri: string;
@@ -106,8 +155,10 @@ function authorizeUrl(session: OAuthSession, locale: SiteLocale): string {
         redirect_uri: session.redirectUri,
         state: session.state,
     });
-    if (session.codeChallenge)
+    if (session.codeChallenge) {
         params.set("code_challenge", session.codeChallenge);
+        params.set("code_challenge_method", "S256");
+    }
     if (locale !== "en") params.set("locale", locale);
     return `/authorize?${params.toString()}`;
 }
@@ -301,6 +352,27 @@ export function createOAuthRouter(
         }
         if (reqClientId !== clientId) {
             return c.json({ error: "invalid_client" }, 400);
+        }
+        // Checked before any session exists, and answered with JSON rather
+        // than a redirect so an unvetted URI is never navigated to.
+        if (!isRedirectUriAllowed(redirectUri)) {
+            return c.json(
+                {
+                    error: "invalid_request",
+                    error_description: "redirect_uri is not allowed",
+                },
+                400,
+            );
+        }
+        if (!codeChallenge || c.req.query("code_challenge_method") !== "S256") {
+            return c.json(
+                {
+                    error: "invalid_request",
+                    error_description:
+                        "code_challenge with code_challenge_method=S256 is required",
+                },
+                400,
+            );
         }
 
         cleanExpiredSessions();
@@ -594,7 +666,12 @@ export function createOAuthRouter(
         }
 
         // Validate PKCE
-        if (authCodeData.code_challenge) {
+        // /authorize now refuses a request without a challenge, so a code
+        // without one cannot be minted; fail closed if one ever appears.
+        if (!authCodeData.code_challenge) {
+            return c.json({ error: "invalid_grant" }, 400);
+        }
+        {
             if (!codeVerifier) {
                 return c.json(
                     {
