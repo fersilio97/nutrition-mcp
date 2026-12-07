@@ -1,5 +1,9 @@
-import { describe, test, expect } from "bun:test";
-import { categorizeError } from "./analytics.js";
+import { describe, test, expect, spyOn } from "bun:test";
+import {
+    categorizeError,
+    sweepOldAnalytics,
+    type AnalyticsSweepClient,
+} from "./analytics.js";
 
 // Each case below is the literal (or representative) wording of a real throw
 // site, not an invented string — see the file/line noted in each comment.
@@ -125,5 +129,99 @@ describe("categorizeError", () => {
         expect(categorizeError("plain string")).toBe("unknown");
         expect(categorizeError(42)).toBe("unknown");
         expect(categorizeError(new Error(""))).toBe("unknown");
+    });
+});
+
+function stubClient(opts: {
+    pages: string[][];
+    listError?: string;
+    deleteError?: string;
+    throwOnList?: boolean;
+}) {
+    const cutoffs: string[] = [];
+    const limits: number[] = [];
+    const deletes: string[][] = [];
+    let page = 0;
+    const client: AnalyticsSweepClient = {
+        from: () => ({
+            select: () => ({
+                lt: (_c, v) => {
+                    cutoffs.push(v);
+                    return {
+                        limit: async (n: number) => {
+                            if (opts.throwOnList) throw new Error("boom");
+                            limits.push(n);
+                            if (opts.listError)
+                                return {
+                                    data: null,
+                                    error: { message: opts.listError },
+                                };
+                            const ids = opts.pages[page++] ?? [];
+                            return {
+                                data: ids.map((id) => ({ id })),
+                                error: null,
+                            };
+                        },
+                    };
+                },
+            }),
+            delete: () => ({
+                in: async (_c, ids) => {
+                    deletes.push(ids);
+                    return {
+                        error: opts.deleteError
+                            ? { message: opts.deleteError }
+                            : null,
+                    };
+                },
+            }),
+        }),
+    };
+    return { client, cutoffs, limits, deletes };
+}
+
+describe("sweepOldAnalytics", () => {
+    const now = Date.UTC(2026, 11, 7);
+
+    test("computes the cutoff from retentionDays (default 90)", async () => {
+        const a = stubClient({ pages: [] });
+        await sweepOldAnalytics(now, undefined, a.client);
+        expect(a.cutoffs[0]).toBe(
+            new Date(now - 90 * 86_400_000).toISOString(),
+        );
+        const b = stubClient({ pages: [] });
+        await sweepOldAnalytics(now, 30, b.client);
+        expect(b.cutoffs[0]).toBe(
+            new Date(now - 30 * 86_400_000).toISOString(),
+        );
+    });
+
+    test("batches until a short page", async () => {
+        const s = stubClient({ pages: [["a", "b"], ["c", "d"], ["e"]] });
+        const n = await sweepOldAnalytics(now, 90, s.client, 2);
+        expect(n).toBe(5);
+        expect(s.deletes).toEqual([["a", "b"], ["c", "d"], ["e"]]);
+        expect(s.limits).toEqual([2, 2, 2]);
+    });
+
+    test("stops on an empty page without deleting", async () => {
+        const s = stubClient({ pages: [["a", "b"], []] });
+        expect(await sweepOldAnalytics(now, 90, s.client, 2)).toBe(2);
+        expect(s.deletes).toEqual([["a", "b"]]);
+    });
+
+    test("logs and does not throw on list/delete/thrown errors", async () => {
+        const warn = spyOn(console, "warn").mockImplementation(() => {});
+        try {
+            const l = stubClient({ pages: [], listError: "nope" });
+            expect(await sweepOldAnalytics(now, 90, l.client)).toBe(0);
+            const d = stubClient({ pages: [["a"]], deleteError: "bad" });
+            expect(await sweepOldAnalytics(now, 90, d.client, 5)).toBe(0);
+            const t = stubClient({ pages: [], throwOnList: true });
+            expect(await sweepOldAnalytics(now, 90, t.client)).toBe(0);
+            expect(warn).toHaveBeenCalledTimes(3);
+        } finally {
+            warn.mockRestore();
+        }
     });
 });

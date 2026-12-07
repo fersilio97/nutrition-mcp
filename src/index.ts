@@ -16,6 +16,7 @@ import {
 } from "./middleware.js";
 import { handleMcp, closeMcpHandler } from "./mcp.js";
 import { startExportCleanup } from "./export.js";
+import { startAnalyticsCleanup } from "./analytics.js";
 import {
     checkDatabase,
     getLandingStats,
@@ -473,6 +474,9 @@ if (import.meta.main) {
 
     // Periodically delete expired meal-export files from the storage bucket.
     startExportCleanup();
+
+    // Keep raw tool_analytics rows for a bounded retention window only.
+    startAnalyticsCleanup();
 
     // Best-effort, one-time: seed patreon_tokens from PATREON_ACCESS_TOKEN /
     // PATREON_REFRESH_TOKEN if set (see seedPatreonTokensFromEnv). Fired
