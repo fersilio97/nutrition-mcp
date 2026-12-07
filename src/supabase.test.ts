@@ -2,6 +2,7 @@ import { test, expect, describe } from "bun:test";
 import {
     mealIdempotencyKey,
     updatedMealIdempotencyKey,
+    typedEditConflictsWithItems,
     widgetsEnabledFromProfile,
     alcoholTrackingEnabledFromProfile,
     preferredDrinkUnitFromProfile,
@@ -638,5 +639,30 @@ describe("seedPatreonTokensFromEnv", () => {
             if (savedRefresh !== undefined)
                 process.env.PATREON_REFRESH_TOKEN = savedRefresh;
         }
+    });
+});
+
+describe("typedEditConflictsWithItems", () => {
+    const items = [
+        { name: "Oats", amount: 50, unit: "g", calories: 190, protein_g: 6 },
+        { name: "Milk", amount: 200, unit: "ml", calories: 90, fat_g: 3 },
+    ];
+
+    test("a one-field backfill of a nutrient no item carries keeps the items", () => {
+        for (const k of ["fiber_g", "sugar_g", "caffeine_mg"] as const)
+            expect(typedEditConflictsWithItems(items, { [k]: 4 })).toBe(false);
+    });
+
+    test("calories, or a nutrient an item carries, drops the items", () => {
+        expect(typedEditConflictsWithItems(items, { calories: 400 })).toBe(
+            true,
+        );
+        expect(typedEditConflictsWithItems(items, { protein_g: 20 })).toBe(
+            true,
+        );
+    });
+
+    test("a meal without items never conflicts", () => {
+        expect(typedEditConflictsWithItems(null, { calories: 1 })).toBe(false);
     });
 });

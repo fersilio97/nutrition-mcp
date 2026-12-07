@@ -667,11 +667,42 @@ export async function deleteMeal(userId: string, id: string): Promise<boolean> {
     return (data?.length ?? 0) > 0;
 }
 
+const TYPED_NUTRIENTS = [
+    "calories",
+    "protein_g",
+    "carbs_g",
+    "fat_g",
+    "fiber_g",
+    "sugar_g",
+    "alcohol_g",
+    "caffeine_mg",
+    "sodium_mg",
+] as const;
+
+/** True when a typed-nutrient edit (no new items list) contradicts the stored
+ *  per-item breakdown, so the breakdown can no longer be trusted and is
+ *  dropped. A nutrient none of the items carries (a fiber/sugar/caffeine
+ *  backfill) cannot contradict them: the meal-level figure is written and the
+ *  items are kept. Calories always conflict, since every item has them. */
+export function typedEditConflictsWithItems(
+    items: MealItem[] | null | undefined,
+    fields: Partial<MealInput>,
+): boolean {
+    if (!items || items.length === 0) return false;
+    return TYPED_NUTRIENTS.some((k) => {
+        if (fields[k] === undefined) return false;
+        if (k === "calories") return true;
+        return items.some((it) => it[k] != null);
+    });
+}
+
 export async function updateMeal(
     userId: string,
     id: string,
     fields: Partial<MealInput>,
     timer?: StepTimer,
+    /** Filled in so the caller can tell the user the breakdown was dropped. */
+    outcome?: { itemsDropped?: boolean },
 ): Promise<Meal> {
     const sb = getSupabase();
     const timed = <T>(step: "lookup" | "insert", fn: () => Promise<T>) =>
@@ -701,24 +732,13 @@ export async function updateMeal(
         if (fields.items !== null)
             Object.assign(update, totalsFromItems(fields.items));
     }
-    const typedNutrients = [
-        "calories",
-        "protein_g",
-        "carbs_g",
-        "fat_g",
-        "fiber_g",
-        "sugar_g",
-        "alcohol_g",
-        "caffeine_mg",
-        "sodium_mg",
-    ];
-    if (
+    const dropItems =
         fields.items === undefined &&
-        existing.items &&
-        typedNutrients.some((k) => fields[k as keyof MealInput] !== undefined)
-    ) {
+        typedEditConflictsWithItems(existing.items, fields);
+    if (dropItems) {
         update.items = null;
         update.items_label = null;
+        if (outcome) outcome.itemsDropped = true;
     }
     // Item totals always win when a replacement item list is supplied.
     if (fields.items == null) {
