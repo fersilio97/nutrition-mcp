@@ -244,6 +244,22 @@ test("llms.txt names the export tool and the archive members", async () => {
     expect(llms).toContain("export-only");
 });
 
+// llms.txt is hand-maintained (no generator), so a placeholder host or a stale
+// tool count survives until a test says otherwise. AI agents read this file to
+// find the MCP connect URL, so a wrong host is a dead end for them.
+test("llms.txt uses the real host and the registered tool count", async () => {
+    const llms = await Bun.file("./public/llms.txt").text();
+    expect(llms).not.toContain("your-domain.com");
+    expect(llms).toContain("https://nutrition.labucu.com/mcp");
+    const mcp = await Bun.file("./src/mcp.ts").text();
+    const registered = mcp.match(/server\.registerTool\(/g)?.length ?? 0;
+    const claimed = [...llms.matchAll(/\ball (\d+) MCP tools\b/g)].map((m) =>
+        Number(m[1]),
+    );
+    expect(claimed.length).toBeGreaterThan(0);
+    for (const n of claimed) expect(n).toBe(registered);
+});
+
 // The strongest switching-cost line on the comparison pages is that all of the
 // data comes back out, so it has to enumerate what "all" means — in the
 // source copy, and in the six pages that were regenerated from it.
