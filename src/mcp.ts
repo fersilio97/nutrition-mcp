@@ -4035,6 +4035,7 @@ export function registerTools(
                                 ],
                                 isError: true,
                             };
+                        const outcome: { itemsDropped?: boolean } = {};
                         const meal = await updateMeal(
                             userId,
                             id,
@@ -4046,7 +4047,11 @@ export function registerTools(
                                 logged_at: iso,
                             },
                             timer,
+                            outcome,
                         );
+                        const itemsDroppedNote = outcome.itemsDropped
+                            ? "\n\nNote: this change conflicts with the meal's per-item breakdown, so the breakdown (items) was removed and the meal now holds only the totals. To keep a breakdown, pass a full items list."
+                            : "";
                         const { progressSection, structuredContent } =
                             await buildMealProgress(
                                 userId,
@@ -4064,7 +4069,7 @@ export function registerTools(
                                         (meal.alcohol_g ?? 0) > 0,
                                         alcohol,
                                         "Alcohol saved with this meal",
-                                    )}${missingNutrientNote(meal)}${note}`,
+                                    )}${missingNutrientNote(meal)}${itemsDroppedNote}${note}`,
                                 },
                             ],
                             structuredContent,
