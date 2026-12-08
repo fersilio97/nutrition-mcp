@@ -464,9 +464,13 @@ export function parseNumber(
     if (isBlankCell(raw)) return null;
     let v = raw!.trim();
 
-    // Strip currency-ish and unit noise but keep sign, digits and separators.
-    v = v.replace(/[^0-9,.\-+eE]/g, "");
-    if (v === "" || v === "-" || v === "+") return null;
+    // Take the first numeric token (sign, digits/separators, optional exponent
+    // that is followed by digits) and ignore the rest. Sweeping out non-numeric
+    // characters instead kept the "e" of "(est)"/"serving" as a broken exponent
+    // and the "." of "Approx." as a stray decimal point ("Approx. 12 g" -> 0.12).
+    const m = /[-+]?(?:\d[\d.,]*|[.,]\d+)(?:[eE][-+]?\d+)?/.exec(v);
+    if (!m) return null;
+    v = m[0];
 
     if (decimalSeparator === ",") {
         // 1.234,5 -> 1234.5
