@@ -11,6 +11,39 @@ import { totalsFromItems, type MealItem } from "./meal-items.js";
 
 let supabase: SupabaseClient;
 
+/** Upper bound for any single Supabase request (REST, auth, storage). */
+export const SUPABASE_TIMEOUT_MS = 15_000;
+
+/**
+ * Wraps `fetch` so every request is aborted after `timeoutMs`, combined with
+ * any signal the caller already passed (e.g. `checkDatabase`'s 2 s deadline,
+ * which still fires first). A timeout surfaces as a plain, readable Error that
+ * postgrest-js/auth-js relay in their `error.message`; a caller abort is left
+ * untouched.
+ */
+export function fetchWithTimeout(
+    timeoutMs: number = SUPABASE_TIMEOUT_MS,
+    baseFetch: typeof fetch = ((input: any, init?: RequestInit) =>
+        fetch(input, init)) as typeof fetch,
+): typeof fetch {
+    return (async (input: any, init?: RequestInit) => {
+        const timeout = AbortSignal.timeout(timeoutMs);
+        const signal = init?.signal
+            ? AbortSignal.any([init.signal, timeout])
+            : timeout;
+        try {
+            return await baseFetch(input, { ...init, signal });
+        } catch (err) {
+            if (timeout.aborted && !init?.signal?.aborted) {
+                throw new Error(
+                    `Database request timed out after ${Math.round(timeoutMs / 1000)}s. Please try again shortly.`,
+                );
+            }
+            throw err;
+        }
+    }) as typeof fetch;
+}
+
 function buildClient(): SupabaseClient {
     const url = process.env.SUPABASE_URL;
     const key = process.env.SUPABASE_SECRET_KEY;
@@ -22,6 +55,7 @@ function buildClient(): SupabaseClient {
     // singleton would silently downgrade from service-role to authenticated
     // after any auth call, making RLS fire on subsequent writes.
     return createClient(url, key, {
+        global: { fetch: fetchWithTimeout() },
         auth: {
             persistSession: false,
             autoRefreshToken: false,
