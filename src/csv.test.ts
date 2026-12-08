@@ -196,6 +196,15 @@ test("parseNumber strips units and thousands separators", () => {
     expect(parseNumber("-3.5")).toBe(-3.5);
     expect(parseNumber("1.234,5", ",")).toBe(1234.5);
     expect(parseNumber("abc")).toBeNull();
+    expect(parseNumber("250 kcal")).toBe(250);
+    expect(parseNumber("1e3")).toBe(1000);
+});
+
+test("parseNumber reads the first number despite trailing words or stray punctuation", () => {
+    expect(parseNumber("12 g (est)")).toBe(12);
+    expect(parseNumber("3 serving")).toBe(3);
+    expect(parseNumber("Approx. 12 g")).toBe(12);
+    expect(parseNumber("approx 1,5 g", ",")).toBe(1.5);
 });
 
 test("isBlankCell recognises the tokens real exports use", () => {
