@@ -8,6 +8,7 @@ import {
     preferredDrinkUnitFromProfile,
     timezoneFromProfile,
     fetchAllPages,
+    fetchWithTimeout,
     exportArchivePath,
     exportStoragePaths,
     timezoneLevels,
@@ -664,5 +665,36 @@ describe("typedEditConflictsWithItems", () => {
 
     test("a meal without items never conflicts", () => {
         expect(typedEditConflictsWithItems(null, { calories: 1 })).toBe(false);
+    });
+});
+
+describe("fetchWithTimeout", () => {
+    // A fetch that never answers and only ends when its signal aborts.
+    const hanging = ((_input: any, init?: RequestInit) =>
+        new Promise((_res, rej) => {
+            init?.signal?.addEventListener("abort", () =>
+                rej(init.signal!.reason),
+            );
+        })) as unknown as typeof fetch;
+
+    test("a never-resolving fetch fails with a readable error in bounded time", async () => {
+        const started = Date.now();
+        await expect(
+            fetchWithTimeout(50, hanging)("http://x.test"),
+        ).rejects.toThrow(/timed out after/);
+        expect(Date.now() - started).toBeLessThan(2000);
+    });
+
+    test("a shorter caller deadline still wins and is not rewritten", async () => {
+        const err = await fetchWithTimeout(5000, hanging)("http://x.test", {
+            signal: AbortSignal.timeout(30),
+        }).catch((e) => e);
+        expect(String(err.message)).not.toMatch(/Database request/);
+    });
+
+    test("a fast response passes through", async () => {
+        const ok = (async () => new Response("ok")) as unknown as typeof fetch;
+        const res = await fetchWithTimeout(50, ok)("http://x.test");
+        expect(await res.text()).toBe("ok");
     });
 });
