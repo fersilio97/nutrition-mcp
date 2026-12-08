@@ -1812,6 +1812,21 @@ export async function deleteAllUserData(userId: string): Promise<void> {
     )
         throw new Error(`Failed to delete recipes: ${recipesErr.message}`);
 
+    const { error: proInterestErr } = await sb
+        .from("pro_interest_clicks")
+        .delete()
+        .eq("user_id", userId);
+    // Same tolerance as recipes: an unapplied migration leaves nothing to delete.
+    if (
+        proInterestErr &&
+        !/relation .*pro_interest_clicks.* does not exist|could not find the table/i.test(
+            proInterestErr.message,
+        )
+    )
+        throw new Error(
+            `Failed to delete pro interest: ${proInterestErr.message}`,
+        );
+
     const { error: weightErr } = await sb
         .from("weight_log")
         .delete()

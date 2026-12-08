@@ -8361,6 +8361,43 @@
                     }
                 });
 
+                // ---- "Pro integrations" fake door --------------------------
+                // Copy and the clicked state come from the server (data.
+                // proInterest, src/pro-interest.ts); null means no card.
+                let proBusy = false;
+                function proInterestHtml() {
+                    const p = data.proInterest;
+                    if (!p || !p.copy) return "";
+                    return (
+                        '<section class="facts rv" data-pro-interest aria-live="polite"><p class="facts-serving"><span>' +
+                        esc(p.clicked ? p.copy.thanks : p.copy.text) +
+                        "</span></p>" +
+                        (p.clicked
+                            ? ""
+                            : '<p><button type="button" class="btn btn-sm" data-pro-want>' +
+                              esc(p.copy.button) +
+                              "</button></p>") +
+                        "</section>"
+                    );
+                }
+                document.addEventListener("click", function (ev) {
+                    const t = ev.target;
+                    if (!t.closest || !t.closest("[data-pro-want]")) return;
+                    if (proBusy || !data || !data.proInterest) return;
+                    proBusy = true;
+                    writeJson("POST", "/api/dashboard/pro-interest", {})
+                        .then(function (res) {
+                            proBusy = false;
+                            if (!res.ok) return;
+                            data.proInterest.clicked = true;
+                            contentDirty.today = true;
+                            paint();
+                        })
+                        .catch(function () {
+                            proBusy = false;
+                        });
+                });
+
                 RENDER.today = function () {
                     const t = recent()[recent().length - 1];
                     const g = data.goals;
@@ -8373,6 +8410,7 @@
                         setupCardHtml() +
                         logButtonsHtml() +
                         waterQuickHtml() +
+                        proInterestHtml() +
                         '<div class="today-grid"><div class="col">' +
                         '<section class="facts rv" aria-labelledby="h-today"><div class="facts-title"><h3 id="h-today">Today</h3><span class="tag">' +
                         plural(t.mealCount, "meal") +

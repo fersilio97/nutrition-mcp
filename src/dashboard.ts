@@ -45,6 +45,7 @@ import {
     insertWater,
     deleteWater,
     getIngestTokenStatus,
+    getUserLocale,
     listRecipes,
     getRecipe,
     saveRecipe,
@@ -167,6 +168,11 @@ import {
 } from "./dashboard-stats.js";
 import { listFoods, suggestFood } from "./simple-foods.js";
 import { loadAdvisorReport } from "./advisor-data.js";
+import {
+    PRO_INTEREST_ENABLED,
+    proInterestState,
+    recordProInterest,
+} from "./pro-interest.js";
 
 // The weight rate needs a span longer than a day or a week to mean anything,
 // so the weight tracker always looks back at least this far, whatever range
@@ -2714,15 +2720,32 @@ export function createDashboardRouter(): Hono {
     // from rendering half-populated while three fetches land.
     dash.get("/api/dashboard/data", authenticateBearer, async (c) => {
         const userId = c.get("userId") as string;
-        return c.json(
-            await dashboardPayload(
+        const [payload, proInterest] = await Promise.all([
+            dashboardPayload(
                 userId,
                 clampDays(c.req.query("days")),
                 c.req.query("end"),
                 // `metabolism` comes back empty; the Body tab has its own call.
                 false,
             ),
-        );
+            // The fake-door card (src/pro-interest.ts); null = no card.
+            getUserLocale(userId)
+                .catch(() => "en")
+                .then((locale) => proInterestState(userId, locale)),
+        ]);
+        return c.json({ ...payload, proInterest });
+    });
+
+    // "I want this" on the Pro integrations card: one row per user, repeat
+    // clicks are no-ops. Refused when the experiment is switched off.
+    dash.post("/api/dashboard/pro-interest", authenticateBearer, async (c) => {
+        if (!PRO_INTEREST_ENABLED) return c.json({ error: "not_found" }, 404);
+        try {
+            await recordProInterest(c.get("userId") as string);
+        } catch {
+            return c.json({ error: "unavailable" }, 503);
+        }
+        return c.json({ ok: true });
     });
 
     // The Resting metabolism series, for the Body tab only: it needs a much
