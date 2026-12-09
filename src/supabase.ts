@@ -96,7 +96,7 @@ export async function checkDatabase(timeoutMs = 2000): Promise<boolean> {
  * says: `account_exists` means the email is taken, i.e. the password was wrong.
  */
 export type AuthFailureKind =
-    "invalid_credentials" | "account_exists" | "other";
+    "invalid_credentials" | "account_exists" | "unavailable" | "other";
 
 export class AuthFailure extends Error {
     constructor(
@@ -145,16 +145,39 @@ export async function signInUser(
         password,
     });
 
-    if (error) {
-        const bad =
-            error.code === "invalid_credentials" ||
-            /invalid login credentials/i.test(error.message);
-        throw new AuthFailure(
-            bad ? "invalid_credentials" : "other",
-            error.message,
-        );
-    }
+    if (error) throw new AuthFailure(classifySignInError(error), error.message);
     return data.user.id;
+}
+
+/**
+ * Sort a Supabase sign-in error. `unavailable` is a provider outage, a 5xx, a
+ * rate limit or a network failure (the SDK reports those as retryable fetch
+ * errors with no or a zero status): nothing about the credentials, so callers
+ * must not present it as a wrong password. Every other 4xx stays `other`.
+ */
+export function classifySignInError(error: {
+    code?: string;
+    message: string;
+    name?: string;
+    status?: number;
+}): AuthFailureKind {
+    if (
+        error.code === "invalid_credentials" ||
+        /invalid login credentials/i.test(error.message)
+    ) {
+        return "invalid_credentials";
+    }
+    const status = error.status;
+    if (
+        error.name === "AuthRetryableFetchError" ||
+        status === undefined ||
+        status === 0 ||
+        status === 429 ||
+        status >= 500
+    ) {
+        return "unavailable";
+    }
+    return "other";
 }
 
 export async function signInWithGoogleIdToken(

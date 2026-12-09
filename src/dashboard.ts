@@ -17,6 +17,7 @@ import { Hono } from "hono";
 import crypto from "node:crypto";
 import {
     signInUser,
+    AuthFailure,
     storeToken,
     getMealsInRange,
     getWaterInRange,
@@ -2654,6 +2655,23 @@ export function dashboardAppAssetResponse(path: string): Response | null {
     return null;
 }
 
+/**
+ * The answer to a failed dashboard sign-in. A provider outage is 503
+ * `temporarily_unavailable` so the page says "try again", never "wrong
+ * password". Every other failure keeps one generic 401: distinguishing "no
+ * such user" from "wrong password" would confirm which addresses have accounts
+ * here. Nothing about the request (the email least of all) is logged.
+ */
+export function loginFailure(err: unknown): {
+    status: 401 | 503;
+    body: { error: string };
+} {
+    if (err instanceof AuthFailure && err.kind === "unavailable") {
+        return { status: 503, body: { error: "temporarily_unavailable" } };
+    }
+    return { status: 401, body: { error: "invalid_credentials" } };
+}
+
 export function createDashboardRouter(): Hono {
     const dash = new Hono();
 
@@ -2704,11 +2722,9 @@ export function createDashboardRouter(): Hono {
         let userId: string;
         try {
             userId = await signInUser(email, password);
-        } catch {
-            // One message for every failure mode. Distinguishing "no such
-            // user" from "wrong password" would confirm which addresses have
-            // accounts here.
-            return c.json({ error: "invalid_credentials" }, 401);
+        } catch (err) {
+            const failure = loginFailure(err);
+            return c.json(failure.body, failure.status);
         }
 
         const token = crypto.randomUUID();
