@@ -305,6 +305,8 @@ const server = Bun.serve({
                     },
                     429,
                 );
+            if (email === "down@test")
+                return json({ error: "temporarily_unavailable" }, 503);
             if (email === "bad@test")
                 return json({ error: "invalid_credentials" }, 401);
             return json({ access_token: TOKEN });

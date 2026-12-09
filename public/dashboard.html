@@ -16814,7 +16814,9 @@
                                 err.textContent =
                                     res.status === 429
                                         ? "Too many attempts. Wait a minute and try again."
-                                        : "Email or password is incorrect.";
+                                        : res.status === 503
+                                          ? "Try again in a moment."
+                                          : "Email or password is incorrect.";
                                 return;
                             }
                             token = res.body.access_token;
