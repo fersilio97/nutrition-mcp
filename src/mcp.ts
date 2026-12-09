@@ -728,8 +728,11 @@ async function effectiveGoalsByDate(
                 86_400_000,
         );
         const span = Math.min(365, Math.max(1, back + 1));
+        // Only `daily[].goal_calories` is read, so skip the Resting
+        // metabolism series (Body tab only) and reuse the caller's profile
+        // instead of re-reading it (same as effectiveGoals, #83).
         const payload = buildDashboardPayload(
-            await loadDashboardInputs(userId, span),
+            await loadDashboardInputs(userId, span, undefined, false, profile),
         );
         const rows = new Map(payload.daily.map((d) => [d.date, d]));
         for (const date of dates) {
