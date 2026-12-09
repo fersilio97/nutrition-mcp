@@ -1496,6 +1496,8 @@ const db = {
     analyticsRows: [] as Record<string, unknown>[],
     accountWipes: 0,
     profileReads: [] as string[],
+    // [from, to] of every getMealsInRange call, to bound the span a reader fetches.
+    mealRanges: [] as [string, string][],
     // date → active kcal, the activity_log stand-in.
     activity: new Map<string, number>(),
     ingestToken: null as string | null,
@@ -1560,7 +1562,10 @@ mock.module("./supabase.js", () => ({
     // hand back whatever the test staged: the fixtures below already sit inside
     // the window they ask for, and filtering here would only re-implement the
     // query under test.
-    getMealsInRange: async () => db.meals,
+    getMealsInRange: async (_userId: string, from: string, to: string) => {
+        db.mealRanges.push([from, to]);
+        return db.meals;
+    },
     getWaterInRange: async () => db.water,
     insertMeal: async (_userId: string, input: Record<string, unknown>) => {
         db.inserted.push(input);
@@ -1770,6 +1775,7 @@ beforeEach(() => {
     db.analyticsRows = [];
     db.accountWipes = 0;
     db.profileReads = [];
+    db.mealRanges = [];
     db.activity = new Map();
     db.ingestToken = null;
     db.activityThrows = false;
@@ -3445,6 +3451,41 @@ describe("every goal reader agrees on today's derived goal", () => {
             for (const k of ["calories", "protein_g", "carbs_g", "fat_g"]) {
                 expect(trends.goals[k]).toBe(progress.goals[k]!);
                 expect(summary.goals[k]).toBe(progress.goals[k]!);
+            }
+        });
+    });
+
+    test("the multi-day readers reuse the profile and skip the metabolism span", async () => {
+        stageBurnUser();
+        await withTools(null, async (call) => {
+            // get_trends reads 30 days whatever `days` is (the widget slices).
+            for (const [window, run] of [
+                [30, () => call("get_trends", { days: 7 })],
+                [
+                    1,
+                    () =>
+                        call("get_nutrition_summary", {
+                            start_date: today,
+                            end_date: today,
+                        }),
+                ],
+            ] as const) {
+                db.profileReads = [];
+                db.mealRanges = [];
+                await run();
+                // The tool reads the profile once; the goal payload reuses it.
+                expect(db.profileReads.length).toBe(1);
+                // No fetch reaches back to the 90-day Resting metabolism series:
+                // the widest range is the window, today, and the calibration
+                // lookback.
+                for (const [from, to] of db.mealRanges) {
+                    const days =
+                        (Date.parse(`${to}T00:00:00Z`) -
+                            Date.parse(`${from}T00:00:00Z`)) /
+                            86_400_000 +
+                        1;
+                    expect(days).toBeLessThanOrEqual(window + 1 + 56);
+                }
             }
         });
     });
