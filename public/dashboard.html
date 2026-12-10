@@ -12768,7 +12768,7 @@
                         '<label class="field" for="b-birth">Birth date<input class="input" id="b-birth" type="date" /></label>' +
                         '<label class="field wide" for="b-sex">Sex<select class="input" id="b-sex"><option value="">—</option><option value="male">Male</option><option value="female">Female</option></select></label></div></div><div class="box-aside"><p class="box-sub">Burn model</p>' +
                         '<div class="form-grid"><label class="field wide" for="b-resting">Baseline burn<select class="input" id="b-resting"><option value="formula">Formula (BMR)</option><option value="calibrated">Calibrated from my data</option></select></label>' +
-                        '<label class="field" for="b-k">Kcal per gram<input class="input" id="b-k" type="number" inputmode="decimal" step="0.1" min="3" max="9" placeholder="' +
+                        '<label class="field" for="b-k">Kcal per gram<input class="input" id="b-k" type="number" inputmode="decimal" step="0.1" min="5" max="7.7" placeholder="' +
                         data.modelSettings.default_kcal_per_gram +
                         '" /></label>' +
                         '<label class="field" for="b-win">Lookback (days)<input class="input" id="b-win" type="number" inputmode="numeric" step="1" min="' +
@@ -12858,7 +12858,7 @@
                         labK +
                         '"><output id="lab-k-out" for="lab-k">' +
                         labK.toFixed(1) +
-                        '</output></div><p class="lab-help">6.0 suits 2-6 week changes (fat + water + glycogen); 7.7 is pure fat. It barely matters when your weight is flat. Lower values also loosen the noise check.</p></div></div>' +
+                        '</output></div><p class="lab-help">6.0 suits 2-6 week changes (fat + water + glycogen); 7.7 is adipose tissue. It barely matters when your weight is flat. Lower values also loosen the noise check.</p></div></div>' +
                         '<div class="lab-row"><span class="lab-label">Digestion</span><div class="lab-control"><div class="seg" role="group" aria-label="Digestion">' +
                         tefs
                             .map(

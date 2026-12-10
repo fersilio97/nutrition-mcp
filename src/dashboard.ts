@@ -1024,10 +1024,10 @@ export function checkModelSettings(input: {
         if (k === null || k === "") patch.energy_kcal_per_gram = null;
         else {
             const n = toNumber(k);
-            if (n == null || n < 3 || n > 9)
+            if (n == null || n < 5 || n > 7.7)
                 return {
                     ok: false,
-                    error: "Energy per gram must be between 3 and 9 kcal/g (the default is 6).",
+                    error: "Energy per gram must be between 5 and 7.7 kcal/g (the default is 6).",
                 };
             patch.energy_kcal_per_gram = Math.round(n * 100) / 100;
         }
