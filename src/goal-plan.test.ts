@@ -964,6 +964,19 @@ describe("checkModelSettings", () => {
         expect(checkModelSettings({})).toEqual({ ok: true, patch: {} });
     });
 
+    test("energy per gram: 5, 6 and 7.7 pass; just outside 5-7.7 fails", () => {
+        for (const k of [5, 6, 7.7])
+            expect(checkModelSettings({ energy_kcal_per_gram: k })).toEqual({
+                ok: true,
+                patch: { energy_kcal_per_gram: k },
+            });
+        for (const k of [4.99, 7.71, 3, 9]) {
+            const r = checkModelSettings({ energy_kcal_per_gram: k });
+            expect(r.ok).toBe(false);
+            if (!r.ok) expect(r.error).toContain("5 and 7.7");
+        }
+    });
+
     test("rejects out-of-range and non-whole values", () => {
         for (const bad of [
             { energy_kcal_per_gram: 2 },

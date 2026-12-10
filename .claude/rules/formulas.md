@@ -348,10 +348,9 @@ Found by the nutritionist review on 2026-11-21 against commit a7d8721.
 1. **Body tab "Est. burn today" uses formula BMR**, not R
    (`buildWeightStats`, `src/dashboard-stats.ts`). The Body and Today tabs
    disagree when calibration is on. Breaks §8 and invariant 6.
-2. **Body details accepts k from 3 to 9** (`src/dashboard.ts`). Make it
-   5–7.7, as in the What-if lab.
+2. ~~Body details accepts k from 3 to 9~~ Fixed: 5–7.7 (`src/dashboard.ts`).
 3. **Wording**:
-   - the UI calls 7.7 "pure fat" (`public/dashboard.html`); it is adipose tissue
+   - (fixed) the UI no longer calls 7.7 "pure fat"
    - the `low_intake` flag says "your BMR" when the floor may be the
      calibrated R (`src/goal-plan.ts`)
    - stale comments say "28 days" (`src/dashboard.ts`)
