@@ -822,7 +822,7 @@ test("an archive assembled from the builders reads back file for file", () => {
     for (const entry of entries) {
         expect(entry.content).toBe(contents[entry.name]!);
     }
-    // The archived meal file must be the same bytes export_meals hands out, or
+    // The archived meal file must be the same bytes the export's meals.csv (buildMealsCsv) holds, or
     // the one file in here that is re-importable quietly stops being so.
     expect(entries[0]!.content).toBe(buildMealsCsv([meal()], tz));
     // Every CSV in the archive carries its header even when its table is empty.
