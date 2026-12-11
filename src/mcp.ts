@@ -2931,7 +2931,7 @@ export function registerTools(
                 // client cannot tell a full month from a fortnight of gaps.
                 days_in_range: z.number(),
                 drink_unit: DRINK_UNIT_FIELD,
-                // The widget's UI language (get_language / set_language),
+                // The widget's UI language (get_profile / set_language),
                 // resolved server-side so the dashboard renders its own
                 // labels in it without a second round trip. Not the language
                 // of `content` above — that stays whatever the model uses.

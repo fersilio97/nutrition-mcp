@@ -3352,7 +3352,7 @@ describe("get_nutrition_summary discloses its logged-day denominator", () => {
         });
     });
 
-    // The dashboard widget reads structuredContent.locale (get_language /
+    // The dashboard widget reads structuredContent.locale (get_profile /
     // set_language) to render its own strings — not the language of `content`,
     // which stays whatever the model uses.
     test("structuredContent carries the profile's saved widget language", async () => {

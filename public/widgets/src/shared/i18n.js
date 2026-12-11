@@ -31,7 +31,7 @@ let WIDGET_LOCALE = "en";
 let T = WIDGET_STRINGS.en;
 
 // Resolve which of our bundled locales to render in. `explicit` (typically
-// structuredContent.locale, i.e. the user's saved get_language/set_language
+// structuredContent.locale, i.e. the user's saved get_profile / set_language
 // preference) wins when present — it is per-user and always set by the
 // server (getUserLocale defaults to "en"), unlike `hostLocale`
 // (hostContext.locale), which is host-dependent and may be absent. Both are

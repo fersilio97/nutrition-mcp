@@ -5,7 +5,7 @@
 // by a page generator: src/widgets.ts inlines WIDGET_STRINGS (see the
 // `/*@i18n@*/` marker there) as a plain-data object directly into each
 // assembled widget's <script>, and the widget picks its own locale at
-// runtime from structuredContent.locale (get_language / set_language) or
+// runtime from structuredContent.locale (get_profile / set_language) or
 // the host's ui/initialize hostContext.locale — see
 // public/widgets/src/shared/i18n.js. That inlining is why every value here
 // must be plain, JSON-serializable data: no functions. The handful of
