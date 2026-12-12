@@ -1,6 +1,6 @@
 # Daily cross-repo digest: one issue (label `digest`) in the repo where
 # DIGEST_ENABLED=true, rewritten every day with what needs the owner, what is
-# blocked or in progress, and what merged, across DIGEST_REPOS. No Claude
+# failed, blocked or in progress, and what merged, across DIGEST_REPOS. No Claude
 # usage. Mirrors a one-line summary to the Life Hub (feed always; inbox only
 # when something needs the owner) if HUB_AGENT_TOKEN is set.
 

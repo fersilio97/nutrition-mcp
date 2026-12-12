@@ -31,7 +31,7 @@ fence=$'```\n'"$log"$'\n```'
 if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
   gh pr edit "$PR" --repo "$R" --add-label hold
   gh pr comment "$PR" --repo "$R" --body "<!-- ci-failed-gave-up $SHA -->"$'\n'"CI still fails after $MAX_ROUNDS rounds of fixes; left on hold. Last failing output:"$'\n\n'"$fence"
-  [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label blocked
+  [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label failed
   bash "$here/notify-hub.sh" "PR #$PR: CI still red after $MAX_ROUNDS fixes" "$title — the loop could not make CI pass; it is on hold." "$link"
   exit 0
 fi

@@ -99,12 +99,22 @@ jobs:
                   STATE: started
               run: bash .github/scripts/emit-event.sh implementer "$STATE" "$MSG"
 
+            - name: Baked Claude Code and Bun (ASUS runner image)
+              id: baked
+              if: runner.environment == 'self-hosted'
+              run: |
+                  [ ! -x /opt/claude/claude ] || echo "claude=/opt/claude/claude" >> "$GITHUB_OUTPUT"
+                  [ ! -x /opt/bun/bin/bun ] || echo "bun=/opt/bun/bin/bun" >> "$GITHUB_OUTPUT"
+
             - name: Run Claude Code
               id: claude
               continue-on-error: true
               uses: anthropics/claude-code-action@v1
               with:
                   claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  # Baked into the ASUS runner image (deploy/runner); empty = the action installs them.
+                  path_to_claude_code_executable: ${{ steps.baked.outputs.claude }}
+                  path_to_bun_executable: ${{ steps.baked.outputs.bun }}
                   label_trigger: ready
                   claude_args: |
                       --max-turns 80
@@ -195,7 +205,7 @@ jobs:
                     # A PR exists: CI and automerge.yml take it from here.
                     gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress
                   elif [ "$FAILED" = "true" ] || [ "$CLAUDE_OUTCOME" = "failure" ]; then
-                    gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress --add-label blocked
+                    gh issue edit "$ISSUE" --repo "$R" --remove-label ready --remove-label in-progress --add-label failed
                   else
                     # Claude finished without code: per AUTONOMY.md it only stops
                     # for a business decision (see its comment).

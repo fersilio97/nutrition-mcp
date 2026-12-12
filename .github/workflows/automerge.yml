@@ -126,11 +126,21 @@ jobs:
                   STATE: started
               run: bash .github/scripts/emit-event.sh reviewer "$STATE" "$MSG"
 
+            - name: Baked Claude Code and Bun (ASUS runner image)
+              id: baked
+              if: runner.environment == 'self-hosted'
+              run: |
+                  [ ! -x /opt/claude/claude ] || echo "claude=/opt/claude/claude" >> "$GITHUB_OUTPUT"
+                  [ ! -x /opt/bun/bin/bun ] || echo "bun=/opt/bun/bin/bun" >> "$GITHUB_OUTPUT"
+
             - name: Review
               id: review
               uses: anthropics/claude-code-action@v1
               with:
                   claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  # Baked into the ASUS runner image (deploy/runner); empty = the action installs them.
+                  path_to_claude_code_executable: ${{ steps.baked.outputs.claude }}
+                  path_to_bun_executable: ${{ steps.baked.outputs.bun }}
                   prompt: |
                       You are the independent reviewer for PR #${{ needs.gate.outputs.pr }} in ${{ github.repository }}. You did not write it. The owner does NOT review technical changes: your verdict decides whether this merges and, where the repo deploys automatically, goes live. Do not change any file; only return the structured result.
 

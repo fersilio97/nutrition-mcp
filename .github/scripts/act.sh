@@ -18,7 +18,7 @@ feedback() { # $1 = markdown with the problems
   if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
     gh pr edit "$PR" --repo "$R" --add-label hold
     gh pr comment "$PR" --repo "$R" --body "<!-- ai-review:gave-up -->"$'\n'"Stopped after $MAX_ROUNDS review rounds without converging. Last problems:"$'\n\n'"$1"
-    [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label blocked
+    [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label failed
     bash "$here/notify-hub.sh" "PR #$PR stuck after $MAX_ROUNDS review rounds" "$title — the loop could not converge; it is on hold." "$link"
     exit 0
   fi
@@ -30,8 +30,11 @@ feedback() { # $1 = markdown with the problems
 # put to the owner with its link. Before this, a conflicting PR just sat open.
 merge() {
   local rc=0 state=UNKNOWN conflicts n
-  bash "$here/merge-pr.sh" "$PR" || rc=$?
+  bash "$here/merge-pr.sh" "$PR" "${SHA:-}" || rc=$?
   [ "$rc" -eq 0 ] && return 0
+  if [ "$rc" -eq 3 ]; then  # head moved after gate/review: not a failure, the new head's chain decides
+    echo "PR #$PR head moved past ${SHA:-?}; left for the run on the new head"; exit 0
+  fi
   for _ in 1 2 3 4 5 6; do  # GitHub computes mergeability lazily: UNKNOWN at first
     state=$(gh pr view "$PR" --repo "$R" --json mergeable -q .mergeable)
     [ "$state" != UNKNOWN ] && break
@@ -50,7 +53,7 @@ merge() {
   if [ "$conflicts" -ge "$MAX_ROUNDS" ]; then
     gh pr edit "$PR" --repo "$R" --add-label hold --add-label "👤 needs-you"
     gh pr comment "$PR" --repo "$R" --body "<!-- merge-conflict-gave-up ${SHA} -->"$'\n'"Still conflicts with the default branch after $MAX_ROUNDS attempts to resolve it; left on hold for you."
-    [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label blocked
+    [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label failed
     bash "$here/notify-hub.sh" "PR #$PR has merge conflicts" "$title — the loop could not resolve them; merge main into it by hand or close it." "$link"
     exit 0
   fi
@@ -69,7 +72,7 @@ case "$ACTION" in
   deny)
     gh pr edit "$PR" --repo "$R" --add-label hold
     gh pr comment "$PR" --repo "$R" --body "The loop never merges these paths; left on hold."$'\n\n'"$REASON"
-    [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label blocked
+    [ -z "$issue" ] || gh issue edit "$issue" --repo "$R" --add-label "👤 needs-you"
     bash "$here/notify-hub.sh" "PR #$PR needs your merge" "$title — it touches paths the loop never merges: $REASON" "$link" ;;
 
   review)
