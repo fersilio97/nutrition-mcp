@@ -17,7 +17,7 @@ name: Scout
 
 on:
     schedule:
-        - cron: "0 9 * * *" # daily, 09:00 UTC (night in US time zones)
+        - cron: "0 9 * * 1,2,3,4,5,6,0" # daily, 09:00 UTC (night in US time zones)
     workflow_dispatch:
         inputs:
             focus:
@@ -34,9 +34,12 @@ jobs:
         # Quota guard: proactive runs pause while the owner's Claude weekly usage
         # (published by the owner's Mac as CLAUDE_WEEK_PCT) is at or above
         # CLAUDE_WEEK_LIMIT (default 85). Owner-requested work is not gated.
+        # When CLAUDE_WEEK_RESET is published, the guard step runs quota.sh, which
+        # ignores a percentage whose window has already reset; this `if` then
+        # lets the job start so that step can decide.
         if: >-
             vars.AUTONOMY_PAUSED != 'true' &&
-            (vars.CLAUDE_WEEK_PCT == '' || fromJSON(vars.CLAUDE_WEEK_PCT) < fromJSON(vars.CLAUDE_WEEK_LIMIT || '85'))
+            (vars.CLAUDE_WEEK_PCT == '' || vars.CLAUDE_WEEK_RESET != '' || fromJSON(vars.CLAUDE_WEEK_PCT) < fromJSON(vars.CLAUDE_WEEK_LIMIT || '85'))
         runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         timeout-minutes: 40
         permissions:
@@ -63,6 +66,9 @@ jobs:
                   ENABLED: ${{ steps.cfg.outputs.scout_enabled }}
                   TODAY: ${{ steps.cfg.outputs.scout_today }}
                   MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+                  CLAUDE_WEEK_PCT: ${{ vars.CLAUDE_WEEK_PCT }}
+                  CLAUDE_WEEK_RESET: ${{ vars.CLAUDE_WEEK_RESET }}
+                  CLAUDE_WEEK_LIMIT: ${{ vars.CLAUDE_WEEK_LIMIT }}
               run: |
                   set -euo pipefail
                   R="$GITHUB_REPOSITORY"
@@ -70,6 +76,7 @@ jobs:
                   [ "$ENABLED" = "true" ] || stop "SCOUT_ENABLED is not true in .github/autonomy.env"
                   [ "$MANUAL" = "true" ] || [ "$TODAY" = "true" ] || stop "not a scout day (SCOUT_DAYS)"
                   [ "$HAS_PAT" = "true" ] || stop "LOOP_PAT secret is not set"
+                  [ "$(bash .github/scripts/quota.sh)" = "go=true" ] || stop "weekly Claude quota reached (quota.sh)"
                   open=$(gh issue list --repo "$R" --label source:scout --state open --limit 100 --json number -q length)
                   [ "$open" -lt "$MAX_OPEN" ] || stop "$open scout issues still open"
                   ready=$(gh issue list --repo "$R" --label ready --state open --limit 100 --json number -q length)
@@ -112,12 +119,22 @@ jobs:
                   INSTALL_CMD: ${{ steps.cfg.outputs.install_cmd }}
               run: bash -c "$INSTALL_CMD"
 
+            - name: Baked Claude Code and Bun (ASUS runner image)
+              id: baked
+              if: runner.environment == 'self-hosted'
+              run: |
+                  [ ! -x /opt/claude/claude ] || echo "claude=/opt/claude/claude" >> "$GITHUB_OUTPUT"
+                  [ ! -x /opt/bun/bin/bun ] || echo "bun=/opt/bun/bin/bun" >> "$GITHUB_OUTPUT"
+
             - name: Scout
               id: scout
               if: steps.guard.outputs.go == 'true'
               uses: anthropics/claude-code-action@v1
               with:
                   claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  # Baked into the ASUS runner image (deploy/runner); empty = the action installs them.
+                  path_to_claude_code_executable: ${{ steps.baked.outputs.claude }}
+                  path_to_bun_executable: ${{ steps.baked.outputs.bun }}
                   prompt: |
                       You are the scout for ${{ github.repository }}. Today's focus: **${{ steps.guard.outputs.focus }}**.
                       Find at most ${{ steps.guard.outputs.new }} concrete, worthwhile problems or improvements in that area. Do not change any file; only return the structured result.

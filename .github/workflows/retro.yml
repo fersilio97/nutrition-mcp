@@ -1,5 +1,5 @@
 # Weekly retro: the loop reviewing itself. A plain step gathers the last 7
-# days (autonomous PRs merged or left for review, blocked issues, issues closed
+# days (autonomous PRs merged or left for review, failed or blocked issues, issues closed
 # as not planned, triage decisions the owner reversed, the owner's comments);
 # Claude reads that plus AUTONOMY.md and the workflows and proposes concrete
 # rule changes. They are filed as ONE issue labelled `retro` + `proposal`, so
@@ -11,7 +11,7 @@ name: Retro
 
 on:
     schedule:
-        - cron: "0 11 * * *" # daily check; acts only on RETRO_DAYS
+        - cron: "0 11 * * 0" # daily check; acts only on RETRO_DAYS
     workflow_dispatch:
 
 jobs:
@@ -19,9 +19,12 @@ jobs:
         # Quota guard: proactive runs pause while the owner's Claude weekly usage
         # (published by the owner's Mac as CLAUDE_WEEK_PCT) is at or above
         # CLAUDE_WEEK_LIMIT (default 85). Owner-requested work is not gated.
+        # When CLAUDE_WEEK_RESET is published, the guard step runs quota.sh, which
+        # ignores a percentage whose window has already reset; this `if` then
+        # lets the job start so that step can decide.
         if: >-
             vars.AUTONOMY_PAUSED != 'true' &&
-            (vars.CLAUDE_WEEK_PCT == '' || fromJSON(vars.CLAUDE_WEEK_PCT) < fromJSON(vars.CLAUDE_WEEK_LIMIT || '85'))
+            (vars.CLAUDE_WEEK_PCT == '' || vars.CLAUDE_WEEK_RESET != '' || fromJSON(vars.CLAUDE_WEEK_PCT) < fromJSON(vars.CLAUDE_WEEK_LIMIT || '85'))
         runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         timeout-minutes: 30
         permissions:
@@ -48,12 +51,16 @@ jobs:
                   ENABLED: ${{ steps.cfg.outputs.retro_enabled }}
                   TODAY: ${{ steps.cfg.outputs.retro_today }}
                   MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+                  CLAUDE_WEEK_PCT: ${{ vars.CLAUDE_WEEK_PCT }}
+                  CLAUDE_WEEK_RESET: ${{ vars.CLAUDE_WEEK_RESET }}
+                  CLAUDE_WEEK_LIMIT: ${{ vars.CLAUDE_WEEK_LIMIT }}
               run: |
                   set -euo pipefail
                   stop() { echo "Skipping: $1"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
                   [ "$ENABLED" = "true" ] || stop "RETRO_ENABLED is not true"
                   [ "$MANUAL" = "true" ] || [ "$TODAY" = "true" ] || stop "not a retro day (RETRO_DAYS)"
                   [ "$HAS_PAT" = "true" ] || stop "LOOP_PAT secret is not set"
+                  [ "$(bash .github/scripts/quota.sh)" = "go=true" ] || stop "weekly Claude quota reached (quota.sh)"
                   bash .github/scripts/retro-context.sh > retro-context.md
                   wc -l retro-context.md
                   grep -q '^- ' retro-context.md || stop "no autonomous activity this week"
@@ -68,12 +75,22 @@ jobs:
                   STATE: started
               run: bash .github/scripts/emit-event.sh retro "$STATE" "$MSG"
 
+            - name: Baked Claude Code and Bun (ASUS runner image)
+              id: baked
+              if: runner.environment == 'self-hosted'
+              run: |
+                  [ ! -x /opt/claude/claude ] || echo "claude=/opt/claude/claude" >> "$GITHUB_OUTPUT"
+                  [ ! -x /opt/bun/bin/bun ] || echo "bun=/opt/bun/bin/bun" >> "$GITHUB_OUTPUT"
+
             - name: Review
               id: review
               if: steps.gather.outputs.go == 'true'
               uses: anthropics/claude-code-action@v1
               with:
                   claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  # Baked into the ASUS runner image (deploy/runner); empty = the action installs them.
+                  path_to_claude_code_executable: ${{ steps.baked.outputs.claude }}
+                  path_to_bun_executable: ${{ steps.baked.outputs.bun }}
                   prompt: |
                       You run the weekly retro of the autonomous development loop in ${{ github.repository }}. Do not change any file; only return the structured result.
 

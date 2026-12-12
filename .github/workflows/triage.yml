@@ -7,7 +7,7 @@
 #   duplicate → comment, label `duplicate`, close as not planned
 #
 # Rules for the decision are in AUTONOMY.md → "Triage". Issues opened with a
-# work label already set (ready, in-progress, needs-you, blocked) are left alone.
+# work label already set (ready, in-progress, needs-you, blocked, failed) are left alone.
 
 name: Triage
 
@@ -24,6 +24,7 @@ jobs:
             !contains(github.event.issue.labels.*.name, 'in-progress') &&
             !contains(github.event.issue.labels.*.name, '👤 needs-you') &&
             !contains(github.event.issue.labels.*.name, 'blocked') &&
+            !contains(github.event.issue.labels.*.name, 'failed') &&
             !contains(github.event.issue.labels.*.name, 'digest')
         runs-on: ${{ vars.AUTONOMY_RUNNER || 'ubuntu-latest' }}
         timeout-minutes: 15
@@ -50,11 +51,21 @@ jobs:
                   STATE: started
               run: bash .github/scripts/emit-event.sh triage "$STATE" "$MSG"
 
+            - name: Baked Claude Code and Bun (ASUS runner image)
+              id: baked
+              if: runner.environment == 'self-hosted'
+              run: |
+                  [ ! -x /opt/claude/claude ] || echo "claude=/opt/claude/claude" >> "$GITHUB_OUTPUT"
+                  [ ! -x /opt/bun/bin/bun ] || echo "bun=/opt/bun/bin/bun" >> "$GITHUB_OUTPUT"
+
             - name: Decide
               id: decide
               uses: anthropics/claude-code-action@v1
               with:
                   claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+                  # Baked into the ASUS runner image (deploy/runner); empty = the action installs them.
+                  path_to_claude_code_executable: ${{ steps.baked.outputs.claude }}
+                  path_to_bun_executable: ${{ steps.baked.outputs.bun }}
                   prompt: |
                       Triage issue #${{ github.event.issue.number }} in ${{ github.repository }}. Do not change any file, comment, or label: only return the structured result.
 
