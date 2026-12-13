@@ -1,6 +1,6 @@
 import type { Context, Next } from "hono";
 import { getUserIdByToken, getUserIdByIngestToken } from "./supabase.js";
-import { maskIp } from "./net.js";
+import { maskIp, clientIpFrom } from "./net.js";
 import { resourceMetadataUrl } from "./discovery.js";
 import { getBaseUrl } from "./url.js";
 
@@ -30,18 +30,10 @@ import {
     getBanState,
 } from "./rate-limit.js";
 
-// Best-effort client IP for rate limiting. Behind DigitalOcean's proxy the real
-// IP is the first entry of x-forwarded-for; fall back to x-real-ip. "unknown"
-// only applies when no proxy header is present (e.g. direct local requests), in
-// which case those callers share a single bucket — acceptable since production
-// always sits behind the proxy.
+// Client IP for rate limiting and bans: cf-connecting-ip, else the rightmost
+// x-forwarded-for entry (see clientIpFrom in net.ts for why not the leftmost).
 function getClientIp(c: Context): string {
-    const forwardedFor = c.req.header("x-forwarded-for");
-    if (forwardedFor) {
-        const first = forwardedFor.split(",")[0]?.trim();
-        if (first) return first;
-    }
-    return c.req.header("x-real-ip")?.trim() || "unknown";
+    return clientIpFrom((name) => c.req.header(name));
 }
 
 // Shared 401 path. Every rejection also counts a strike against the client IP so
@@ -58,7 +50,7 @@ function rejectUnauthenticated(
     // rather than on every suppressed request that follows.
     if (ban.banned) {
         console.log(
-            `[ban] ${maskIp(c.req.header("x-forwarded-for"))} repeated auth failures on ${c.req.path} — shedding for ${ban.retryAfterSeconds}s`,
+            `[ban] ${maskIp(ip)} repeated auth failures on ${c.req.path} — shedding for ${ban.retryAfterSeconds}s`,
         );
     }
 

@@ -25,7 +25,7 @@ import {
 } from "./supabase.js";
 import { getRecentPosts } from "./patreon.js";
 import { registerDiscoveryRoutes } from "./discovery.js";
-import { maskIp } from "./net.js";
+import { maskIp, clientIpFrom } from "./net.js";
 import { warmWidgets } from "./widgets.js";
 import { ALT_PAGES, LOCALES, PAGE_ROUTES } from "./routes.js";
 import { createTtlCache } from "./ttl-cache.js";
@@ -48,7 +48,7 @@ app.use("*", async (c, next) => {
     await next();
     if (c.get("suppressAccessLog")) return;
     const ms = Math.round(performance.now() - start);
-    const ip = maskIp(c.req.header("x-forwarded-for"));
+    const ip = maskIp(clientIpFrom((name) => c.req.header(name)));
     // /mcp serves two protocol eras from one endpoint, and the only way to know
     // when the 2025-11-25 leg can be retired is to count who still uses it.
     // handleMcp publishes the era the SDK actually negotiated (not a guess from
