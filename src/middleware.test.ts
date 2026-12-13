@@ -38,7 +38,7 @@ afterAll(() => {
     mock.module("./supabase.js", () => realSupabase);
 });
 
-const { authenticateBearer, banRepeatAuthFailures, rateLimit } =
+const { authenticateBearer, banRepeatAuthFailures, rateLimit, rateLimitAuth } =
     await import("./middleware.js");
 const { _resetBuckets } = await import("./rate-limit.js");
 
@@ -175,3 +175,47 @@ test("bans are per-IP and do not affect other clients", async () => {
     expect((await app.fetch(from("8.8.4.4"))).status).toBe(401);
     expect((await app.fetch(from("8.8.4.4", "valid-token"))).status).toBe(200);
 });
+
+const spoofed = (forged: string, real: string, header: "cf" | "xff") =>
+    new Request("http://localhost/mcp", {
+        method: "POST",
+        headers:
+            header === "cf"
+                ? { "cf-connecting-ip": real, "x-forwarded-for": forged }
+                : { "x-forwarded-for": `${forged}, ${real}` },
+    });
+
+for (const header of ["cf", "xff"] as const) {
+    test(`rotating a forged x-forwarded-for entry still accrues strikes and bans (${header})`, async () => {
+        const { app } = buildApp();
+        for (let i = 0; i < 20; i++) {
+            expect(
+                (await app.fetch(spoofed(`10.0.0.${i}`, "7.7.7.7", header)))
+                    .status,
+            ).toBe(401);
+        }
+        expect(
+            (await app.fetch(spoofed("10.9.9.9", "7.7.7.7", header))).status,
+        ).toBe(429);
+    });
+
+    test(`rotating a forged x-forwarded-for entry still hits the auth rate limit (${header})`, async () => {
+        const app = new Hono();
+        app.post("/login", rateLimitAuth, (c) => c.json({ ok: true }));
+        const statuses: number[] = [];
+        for (let i = 0; i < 40; i++) {
+            const req = new Request("http://localhost/login", {
+                method: "POST",
+                headers:
+                    header === "cf"
+                        ? {
+                              "cf-connecting-ip": "8.8.8.8",
+                              "x-forwarded-for": `10.1.0.${i}`,
+                          }
+                        : { "x-forwarded-for": `10.1.0.${i}, 8.8.8.8` },
+            });
+            statuses.push((await app.fetch(req)).status);
+        }
+        expect(statuses.filter((s) => s === 429).length).toBeGreaterThan(0);
+    });
+}
