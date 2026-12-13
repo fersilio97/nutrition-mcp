@@ -39,6 +39,23 @@ TESTS='(^|/)(tests?/|__tests__/)|\.test\.[a-z]+$|(^|/)test_[^/]*\.py$|_test\.py$
 gone=$(awk -F'\t' '$1=="removed"||$1=="renamed"{print ($3!=""?$3:$2)}' <<<"$files" | grep -E "$TESTS" || true)
 [ -z "$gone" ] || say rewrite "Removes or renames test files. Keep the tests (adapt them instead):"$'\n'"$(sed 's/^/- `/; s/$/`/' <<<"$gone")"
 
+# 2b. Modified tests may not be weakened: no added skip markers, and no net loss of
+# test cases or assertion lines (judged from each file's patch; moving a check keeps
+# the count, so only a real net removal trips it).
+SKIPS='\.skip|skip[A-Za-z]*\(|@[A-Za-z_.]*(skip|xfail)|pytest\.mark\.(skip|xfail)|(^|[^[:alnum:]_])(xit|xdescribe|xtest)\(|t\.Skip'
+CHECKS='(^|[^[:alnum:]_])(assert[A-Za-z_]*|expect|it|test|def test_[A-Za-z0-9_]*)[[:space:](.]|\.should|\bassert\b'
+weak=""
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  patch=$(gh api "repos/$R/pulls/$pr/files" --paginate -q ".[] | select(.filename == \"$f\") | .patch // \"\"")
+  plus=$(grep '^+' <<<"$patch" | sed 's/^+//' || true)
+  minus=$(grep '^-' <<<"$patch" | sed 's/^-//' || true)
+  if grep -qE "$SKIPS" <<<"$plus"; then weak="$weak- \`$f\` (adds a skip marker)"$'\n'; continue; fi
+  a=$(grep -cE "$CHECKS" <<<"$plus" || true); r=$(grep -cE "$CHECKS" <<<"$minus" || true)
+  [ "${r:-0}" -le "${a:-0}" ] || weak="$weak- \`$f\` (removes $r test/assertion lines, adds $a)"$'\n'
+done < <(awk -F'\t' '$1!="added"&&$1!="removed"&&$1!="renamed"{print $2}' <<<"$files" | grep -E "$TESTS" || true)
+[ -z "$weak" ] || say rewrite "Weakens existing tests (skip markers, or fewer test cases/assertions than before). Keep the checks as strong as they were:"$'\n'"${weak%$'\n'}"
+
 # 3. Migrations: additive only, and never rewrite an existing migration.
 if [ -n "${MIGRATIONS:-}" ]; then
   edited=$(awk -F'\t' '$1!="added"{print $2}' <<<"$files" | grep -E "$MIGRATIONS" || true)

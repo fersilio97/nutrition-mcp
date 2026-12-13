@@ -21,8 +21,8 @@ section "Autonomous PRs still open (left for review or stuck)"
 gh pr list --repo "$R" --state open --label autonomous --limit 50 \
   --json number,title,state,labels -q "$issue_line"
 
-section "Issues blocked (Claude could not finish)"
-gh issue list --repo "$R" --state all --label blocked --search "updated:>=$since" --limit 50 \
+section "Issues failed (Claude could not finish)"
+gh issue list --repo "$R" --state all --label failed --search "updated:>=$since" --limit 50 \
   --json number,title,state,labels -q "$issue_line"
 
 section "Issues waiting on the owner (👤 needs-you)"
