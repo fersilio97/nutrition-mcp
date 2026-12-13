@@ -61,7 +61,7 @@ jobs:
                   [ "$MANUAL" = "true" ] || [ "$TODAY" = "true" ] || stop "not a retro day (RETRO_DAYS)"
                   [ "$HAS_PAT" = "true" ] || stop "LOOP_PAT secret is not set"
                   [ "$(bash .github/scripts/quota.sh)" = "go=true" ] || stop "weekly Claude quota reached (quota.sh)"
-                  bash .github/scripts/retro-context.sh > retro-context.md
+                  bash .github/scripts/retro-context.sh > retro-context.md || echo "::warning::retro-context.sh: a query failed, see the ERROR line in retro-context.md"
                   wc -l retro-context.md
                   grep -q '^- ' retro-context.md || stop "no autonomous activity this week"
                   echo "go=true" >> "$GITHUB_OUTPUT"
