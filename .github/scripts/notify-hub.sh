@@ -13,9 +13,19 @@ repo="${GITHUB_REPOSITORY#*/}"
 # "Open on GitHub" button of it, and clears the item once the issue/PR closes.
 payload=$(jq -n --arg source "$repo" --arg title "$1" --arg body "$2" --arg link "${3:-}" \
   '{source: $source, title: $title, body: $body, link: $link, kind: "todo"}')
-curl -fsS -m 20 -X POST "$url" \
-  -H "Authorization: Bearer $HUB_AGENT_TOKEN" -H 'Content-Type: application/json' \
-  -d "$payload" >/dev/null \
-  && echo "Posted to hub inbox" \
-  || echo "::warning::Could not post to the hub inbox"
+# Retry a few times with a growing backoff (HUB_RETRIES attempts, HUB_RETRY_DELAY
+# seconds x attempt number); a final failure is an error annotation plus a job
+# summary line, but the script still exits 0.
+tries="${HUB_RETRIES:-3}"; delay="${HUB_RETRY_DELAY:-5}"
+for ((i = 1; i <= tries; i++)); do
+  if curl -fsS -m 20 -X POST "$url" \
+    -H "Authorization: Bearer $HUB_AGENT_TOKEN" -H 'Content-Type: application/json' \
+    -d "$payload" >/dev/null; then
+    echo "Posted to hub inbox"; exit 0
+  fi
+  [ "$i" -lt "$tries" ] && { echo "Hub post failed (attempt $i/$tries), retrying"; sleep $((delay * i)); }
+done
+echo "::error::Could not post to the hub inbox after $tries attempts: the owner was NOT pinged for: $1"
+[ -n "${GITHUB_STEP_SUMMARY:-}" ] \
+  && echo "- :x: Hub ping failed after $tries attempts (owner not pinged): $1" >> "$GITHUB_STEP_SUMMARY"
 exit 0
