@@ -55,4 +55,16 @@ describe("decodeEscapeSequences", () => {
             ),
         ).toBe("Pizza 🍕 at Пі A 🍕 done");
     });
+
+    test("decodes in a single pass, never rescanning a decoded backslash", () => {
+        expect(decodeEscapeSequences("a\\u005cx41")).toBe("a\\x41");
+        expect(decodeEscapeSequences("\\u{5c}u0041")).toBe("\\u0041");
+    });
+
+    test("never yields a lone surrogate", () => {
+        expect(decodeEscapeSequences("\\ud800")).toBe("\\ud800");
+        expect(decodeEscapeSequences("\\udc00x")).toBe("\\udc00x");
+        expect(decodeEscapeSequences("\\u{d800}")).toBe("\\u{d800}");
+        expect(decodeEscapeSequences("\\ud83d\\udc4d")).toBe("👍");
+    });
 });
