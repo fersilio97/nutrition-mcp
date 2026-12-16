@@ -1500,6 +1500,8 @@ const db = {
     mealRanges: [] as [string, string][],
     // date → active kcal, the activity_log stand-in.
     activity: new Map<string, number>(),
+    // date → the source label upsertActivity was given.
+    activitySources: new Map<string, string | null>(),
     ingestToken: null as string | null,
     // Simulates activity_log being unreachable (or not yet migrated).
     activityThrows: false,
@@ -1693,6 +1695,7 @@ mock.module("./supabase.js", () => ({
         source: string | null,
     ) => {
         db.activity.set(date, kcal);
+        db.activitySources.set(date, source);
         return {
             user_id: userId,
             date,
@@ -1777,6 +1780,7 @@ beforeEach(() => {
     db.profileReads = [];
     db.mealRanges = [];
     db.activity = new Map();
+    db.activitySources = new Map();
     db.ingestToken = null;
     db.activityThrows = false;
     db.weights = [];
@@ -5250,6 +5254,212 @@ describe("activity-adjusted goals", () => {
             );
             expect(r.status).toBe(200);
             expect(db.activity.get("2026-11-01")).toBe(410);
+        });
+
+        describe("raw samples", () => {
+            // PROFILE_BASE is UTC, so a 10:00–11:00Z sample lands on `date`.
+            const line = (date: string, kcal: number) =>
+                `iPhone|${date}T10:00:00Z|${date}T11:00:00Z|${kcal}`;
+            const ago = (n: number) => shiftLocalDate(today(), -n);
+            const body = (dates: string[], extra: object = {}) => ({
+                samples: dates.map((d) => line(d, 100)).join("\n"),
+                ...extra,
+            });
+            const written = () => [...db.activity.keys()].sort();
+
+            test("400 on an invalid garmin_mode, nothing written", async () => {
+                db.ingestToken = "nmi_good";
+                const r = await post(
+                    body([today()], { garmin_mode: "bogus" }),
+                    "nmi_good",
+                );
+                expect(r.status).toBe(400);
+                const j = (await r.json()) as Record<string, unknown>;
+                expect(j.error).toBe("invalid_request");
+                expect(String(j.error_description)).toContain("garmin_mode");
+                expect(db.activity.size).toBe(0);
+            });
+
+            test("a valid garmin_mode is echoed back", async () => {
+                db.ingestToken = "nmi_good";
+                const r = await post(
+                    body([today()], { garmin_mode: "all_day" }),
+                    "nmi_good",
+                );
+                expect(r.status).toBe(200);
+                expect(
+                    ((await r.json()) as { garmin_mode: string }).garmin_mode,
+                ).toBe("all_day");
+            });
+
+            test("400 above 20000 lines, 200 at exactly 20000", async () => {
+                db.ingestToken = "nmi_good";
+                const over = await post(
+                    { samples: "\n".repeat(20000) },
+                    "nmi_good",
+                );
+                expect(over.status).toBe(400);
+                expect(
+                    String(
+                        ((await over.json()) as Record<string, unknown>)
+                            .error_description,
+                    ),
+                ).toContain("Too many samples");
+                const at = await post(
+                    { samples: "\n".repeat(19999) },
+                    "nmi_good",
+                );
+                expect(at.status).toBe(200);
+                expect(db.activity.size).toBe(0);
+            });
+
+            test("400 when samples is neither a string nor an array", async () => {
+                db.ingestToken = "nmi_good";
+                for (const samples of [5, true, null, { a: 1 }]) {
+                    const r = await post({ samples }, "nmi_good");
+                    expect(r.status).toBe(400);
+                }
+                expect(db.activity.size).toBe(0);
+            });
+
+            test("an array of lines is accepted like a string", async () => {
+                db.ingestToken = "nmi_good";
+                const r = await post(
+                    { samples: [line(today(), 120), line(today(), 80)] },
+                    "nmi_good",
+                );
+                expect(r.status).toBe(200);
+                expect(db.activity.get(today())).toBe(200);
+            });
+
+            test("an empty samples string is a 200 that writes nothing", async () => {
+                db.ingestToken = "nmi_good";
+                db.activity.set(today(), 250);
+                const r = await post({ samples: "" }, "nmi_good");
+                expect(r.status).toBe(200);
+                const j = (await r.json()) as Record<string, unknown>;
+                expect(j.ok).toBe(true);
+                expect(j.days).toEqual([]);
+                expect(j.samples).toBe(0);
+                expect(String(j.message)).toContain("No samples received");
+                // An existing total is never zeroed by an empty sync.
+                expect([...db.activity]).toEqual([[today(), 250]]);
+            });
+
+            test("lookback_days is clamped up to 1", async () => {
+                db.ingestToken = "nmi_good";
+                const r = await post(
+                    body([ago(2), ago(1), today()], { lookback_days: 0 }),
+                    "nmi_good",
+                );
+                expect(r.status).toBe(200);
+                expect(written()).toEqual([today()]);
+            });
+
+            test("lookback_days is clamped down to 14", async () => {
+                db.ingestToken = "nmi_good";
+                const r = await post(
+                    body([ago(20), ago(14), ago(13), today()], {
+                        lookback_days: 100,
+                    }),
+                    "nmi_good",
+                );
+                expect(r.status).toBe(200);
+                // Window is today-13..today; ago(20) is the dropped oldest and
+                // ago(14) sits one day outside the clamped window.
+                expect(written()).toEqual([ago(13), today()].sort());
+            });
+
+            test("a non-numeric lookback_days falls back to 7", async () => {
+                db.ingestToken = "nmi_good";
+                const r = await post(
+                    body([ago(10), ago(7), ago(6), today()], {
+                        lookback_days: "soon",
+                    }),
+                    "nmi_good",
+                );
+                expect(r.status).toBe(200);
+                expect(written()).toEqual([ago(6), today()].sort());
+            });
+
+            test("the oldest day of a multi-day payload is not written", async () => {
+                db.ingestToken = "nmi_good";
+                const r = await post(
+                    body([ago(2), ago(1), today()]),
+                    "nmi_good",
+                );
+                expect(r.status).toBe(200);
+                expect(written()).toEqual([ago(1), today()].sort());
+            });
+
+            test("the oldest day is written when it is today", async () => {
+                db.ingestToken = "nmi_good";
+                const r = await post(body([today()]), "nmi_good");
+                expect(r.status).toBe(200);
+                expect(written()).toEqual([today()]);
+                expect(db.activity.get(today())).toBe(100);
+            });
+
+            test("a day older than the lookback window is not written", async () => {
+                db.ingestToken = "nmi_good";
+                // ago(4) is not the oldest day but is outside a 3-day window.
+                const r = await post(
+                    body([ago(5), ago(4), ago(1), today()], {
+                        lookback_days: 3,
+                    }),
+                    "nmi_good",
+                );
+                expect(r.status).toBe(200);
+                expect(written()).toEqual([ago(1), today()].sort());
+            });
+
+            test("a future day is ignored", async () => {
+                db.ingestToken = "nmi_good";
+                const tomorrow = shiftLocalDate(today(), 1);
+                const r = await post(
+                    body([ago(1), today(), tomorrow]),
+                    "nmi_good",
+                );
+                expect(r.status).toBe(200);
+                expect(written()).toEqual([today()]);
+            });
+
+            test("unreadable lines are counted in rejected_lines", async () => {
+                db.ingestToken = "nmi_good";
+                const r = await post(
+                    {
+                        samples: [
+                            line(today(), 150),
+                            "garbage",
+                            "iPhone|not-a-date|also-bad|12",
+                            "",
+                        ].join("\n"),
+                    },
+                    "nmi_good",
+                );
+                expect(r.status).toBe(200);
+                const j = (await r.json()) as Record<string, unknown>;
+                expect(j.rejected_lines).toBe(2);
+                expect(j.samples).toBe(1);
+                expect(String(j.message)).toContain("2 of 3 lines unreadable");
+                expect(db.activity.get(today())).toBe(150);
+            });
+
+            test("rows are written with source health_merged", async () => {
+                db.ingestToken = "nmi_good";
+                const r = await post(body([ago(1), today()]), "nmi_good");
+                expect(r.status).toBe(200);
+                expect(db.activitySources.get(today())).toBe("health_merged");
+                const j = (await r.json()) as {
+                    days: Array<{ date: string; active_kcal: number }>;
+                };
+                expect(j.days).toEqual([
+                    expect.objectContaining({
+                        date: today(),
+                        active_kcal: 100,
+                    }),
+                ]);
+            });
         });
     });
 });
