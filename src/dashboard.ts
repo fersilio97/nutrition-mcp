@@ -63,8 +63,6 @@ import {
     describeItems,
     removeItem,
     scaleItem,
-    totalsFromItems,
-    checkMealItems,
     itemsForRecipe,
     type MealItem,
 } from "./meal-items.js";
@@ -106,7 +104,6 @@ import {
 } from "./calibration.js";
 import {
     applyDerivedGoals,
-    gramsPerDayToRate,
     rateToGramsPerDay,
     resolveGoalMode,
     trendWeightToday,

@@ -50,7 +50,6 @@ import {
     deleteWeight,
     getUserTimezone,
     getPreferredWeightUnit,
-    getUserLocale,
     widgetsEnabledFromProfile,
     alcoholTrackingEnabledFromProfile,
     waterTrackingEnabledFromProfile,
