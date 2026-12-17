@@ -409,7 +409,6 @@ export function createOAuthRouter(
         const sessionId = body.session_id as string;
         const email = (body.email as string)?.trim().toLowerCase();
         const password = body.password as string;
-        const action = body.action as string;
 
         if (!sessionId || !email || !password) {
             return c.json({ error: "invalid_request" }, 400);
