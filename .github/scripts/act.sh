@@ -91,7 +91,19 @@ case "$ACTION" in
         gh pr comment "$PR" --repo "$R" --body "<!-- ai-review:business -->"$'\n'"**Business decision needed** (technically the change is reviewed; this is your call):"$'\n\n'"$q"$'\n\n'"Reply here with your decision and \`@claude\`, or merge as is."
         bash "$here/notify-hub.sh" "Decision needed: $title" "$q" "$link" ;;
       *)
-        # Review run failed (API error, timeout): try again on the next CI run.
-        gh pr comment "$PR" --repo "$R" --body "<!-- ai-review:error -->"$'\n'"The independent review did not complete ($REVIEW_RESULT). Comment \`@claude re-run checks\` or push to retry." ;;
+        # Review run failed (API error, timeout) or the verdict is empty/malformed:
+        # retry on the next CI run, but at most MAX_ROUNDS error comments, then hold
+        # the PR, say so once and tell the owner (otherwise it stays open and silent).
+        errors=$(gh pr view "$PR" --repo "$R" --json comments -q '[.comments[] | select(.body | contains("<!-- ai-review:error -->"))] | length')
+        if [ "$errors" -ge "$MAX_ROUNDS" ]; then
+          if gh pr view "$PR" --repo "$R" --json comments -q '[.comments[] | select(.body | contains("<!-- ai-review:error-gave-up -->"))] | length > 0' | grep -q true; then
+            echo "Already gave up on PR #$PR after $errors failed reviews"; exit 0
+          fi
+          gh pr edit "$PR" --repo "$R" --add-label hold
+          gh pr comment "$PR" --repo "$R" --body "<!-- ai-review:error-gave-up -->"$'\n'"The independent review failed $errors times ($REVIEW_RESULT); stopped retrying and left the PR on hold."
+          bash "$here/notify-hub.sh" "PR #$PR independent review keeps failing" "$title — the review failed $errors times; it is on hold." "$link"
+          exit 0
+        fi
+        gh pr comment "$PR" --repo "$R" --body "<!-- ai-review:error -->"$'\n'"The independent review did not complete ($REVIEW_RESULT), attempt $((errors + 1)) of $MAX_ROUNDS. Comment \`@claude re-run checks\` or push to retry." ;;
     esac ;;
 esac
