@@ -327,6 +327,12 @@ export function parseLoggedAt(
         if (!isRealCalendarDate(y, mo, d)) {
             return { ok: false, reason: "offset_date_not_a_calendar_date" };
         }
+        // `new Date` accepts T24:00:00Z and rolls it to 00:00 of the next day,
+        // silently filing the entry on the wrong day. Reject it like the
+        // offset-less form does.
+        if (Number(offset[4]) > 23) {
+            return { ok: false, reason: "local_time_does_not_exist" };
+        }
         instant = new Date(text);
     } else {
         return { ok: false, reason: "unrecognized_format" };
