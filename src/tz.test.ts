@@ -12,6 +12,7 @@ import {
     zonedWallClockToUtc,
     shiftLocalDate,
     parseLoggedAt,
+    loggedAtFailureReason,
     resolveWriteLoggedAt,
 } from "./tz.js";
 
@@ -330,6 +331,34 @@ test("parseLoggedAt is the single resolver both write paths share", () => {
         ok: false,
         reason: "missing",
     });
+});
+
+test("parseLoggedAt rejects hour 24 with an offset instead of rolling the day", () => {
+    for (const tz of ["UTC", "Europe/Kyiv", "America/Los_Angeles"]) {
+        for (const text of [
+            "2026-01-05T24:00:00Z",
+            "2026-01-05T24:00:00+02:00",
+            "2026-01-05T24:00:00+0200",
+            "2026-01-05T24:00Z",
+        ]) {
+            expect(parseLoggedAt(text, tz)).toEqual({
+                ok: false,
+                reason: "local_time_does_not_exist",
+            });
+        }
+    }
+    expect(loggedAtFailureReason("local_time_does_not_exist", "UTC")).toMatch(
+        /does not exist/,
+    );
+    // Valid offset inputs are unaffected.
+    const z = parseLoggedAt("2026-01-05T23:59:59Z", "UTC");
+    expect(z.ok && z.value.instant.toISOString()).toBe(
+        "2026-01-05T23:59:59.000Z",
+    );
+    const o = parseLoggedAt("2026-01-05T08:30:00+0200", "UTC");
+    expect(o.ok && o.value.instant.toISOString()).toBe(
+        "2026-01-05T06:30:00.000Z",
+    );
 });
 
 test("validateTz accepts IANA names and rejects junk", () => {
