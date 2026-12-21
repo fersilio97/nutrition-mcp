@@ -494,6 +494,7 @@ describe("loomPlanForDay", () => {
                 JSON.stringify({
                     slots: [
                         {
+                            id: "slot-1",
                             meal: "lunch",
                             title: "Lentejas",
                             servings: 2,
@@ -528,12 +529,14 @@ describe("loomPlanForDay", () => {
             enabled: true,
             entries: [
                 {
+                    slot_id: "slot-1",
                     recipe_slug: "lentejas",
                     name: "Lentejas",
                     servings: 2,
                     meal_type: "lunch",
                 },
                 {
+                    slot_id: "",
                     recipe_slug: "tortilla",
                     name: "Tortilla",
                     servings: 1,
@@ -606,6 +609,53 @@ describe("loomPlanText", () => {
         expect(text).toContain(
             'lunch: "Lentejas", 2 servings: {"recipe":"lentejas","servings":2}',
         );
+    });
+
+    test("omits a dish already logged for the same meal type, keeps near misses", async () => {
+        const f = reply(200, {
+            slots: [
+                {
+                    id: "a",
+                    meal: "lunch",
+                    title: "Lentejas",
+                    status: "planned",
+                    recipe_slug: "lentejas",
+                },
+                {
+                    id: "b",
+                    meal: "dinner",
+                    title: "Tortilla",
+                    status: "planned",
+                    recipe_slug: "tortilla",
+                },
+            ],
+        });
+        const logged = [
+            {
+                meal_type: "lunch",
+                items: [{ name: "lentejas", source: "recipe" }],
+            },
+            // same dish under another meal_type, and an estimate: neither hides it
+            {
+                meal_type: "snack",
+                items: [{ name: "Tortilla", source: "recipe" }],
+            },
+            {
+                meal_type: "dinner",
+                items: [{ name: "Tortilla", source: "estimate" }],
+            },
+        ];
+        const text = await loomPlanText(cfg, "2026-11-30", f, logged);
+        expect(text).not.toContain("Lentejas");
+        expect(text).toContain('dinner: "Tortilla"');
+        const all = await loomPlanText(cfg, "2026-11-30", f, [
+            {
+                meal_type: "dinner",
+                items: [{ name: "Tortilla", source: "recipe" }],
+            },
+            ...logged,
+        ]);
+        expect(all).toContain("already logged");
     });
 
     test("an empty plan says nothing is planned", async () => {
