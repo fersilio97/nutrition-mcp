@@ -5747,6 +5747,14 @@ describe("dashboard API", () => {
                 id: "w0",
                 logged_at: new Date(Date.now() - 10 * 864e5).toISOString(),
             },
+            // The calibration window ends yesterday and a slope needs two
+            // weigh-in days inside it, or `weighins` is an empty array and
+            // its element keys are never compared.
+            {
+                ...db.weights[0]!,
+                id: "w1",
+                logged_at: new Date(Date.now() - 12 * 864e5).toISOString(),
+            },
             ...db.weights,
         ];
         const real = await dashboardPayload("u1", 30);
