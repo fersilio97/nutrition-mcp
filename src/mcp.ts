@@ -2734,18 +2734,21 @@ export function registerTools(
             return withAnalytics(
                 "search_meals",
                 async () => {
-                    const tz = await getUserTimezone(userId);
                     const windowDays = days ?? 365;
                     // A fuzzy lookback window needs no calendar-day precision,
-                    // so a plain UTC offset from now is enough (tz is still
-                    // used to render dates in the results).
+                    // so a plain UTC offset from now is enough (tz is only
+                    // used to render dates in the results, so the profile
+                    // read runs alongside the search, not before it).
                     const sinceIso = new Date(
                         Date.now() - windowDays * 24 * 60 * 60 * 1000,
                     ).toISOString();
-                    const meals = await searchMeals(userId, queries, {
-                        limit: limit ?? 50,
-                        sinceIso,
-                    });
+                    const [tz, meals] = await Promise.all([
+                        getUserTimezone(userId),
+                        searchMeals(userId, queries, {
+                            limit: limit ?? 50,
+                            sinceIso,
+                        }),
+                    ]);
                     if (meals.length === 0) {
                         const label = queries.map((q) => `"${q}"`).join(" / ");
                         return {
@@ -5195,10 +5198,10 @@ export function registerTools(
                             );
                             // Lookback: a dish cooked in the last days (batch
                             // cooking, leftovers). Never blocks the search.
-                            const cooks = await api
-                                .recentCooks(query)
-                                .catch(() => []);
-                            const tz = await getUserTimezone(userId);
+                            const [cooks, tz] = await Promise.all([
+                                api.recentCooks(query).catch(() => []),
+                                getUserTimezone(userId),
+                            ]);
                             return text(
                                 found + formatCooks(cooks, todayInTz(tz)),
                             );
