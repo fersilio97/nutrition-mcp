@@ -8,9 +8,13 @@
 //   SUMMARY_TOKEN     the shared secret (16+ characters; shorter is ignored)
 //   SUMMARY_USER_ID   the user it may read
 //
-// With either unset every request is a 401. The response carries exactly four
-// fields and never a meal name or any other field: the point is that Life Hub
-// gets totals without copying meals. There is no write path.
+// With either unset every request is a 401. The response carries exactly seven
+// fields (day, meals_logged, kcal, protein_g, plus the nullable goal_kcal,
+// goal_protein_g, kcal_remaining) and never a meal name or any other field: the
+// point is that Life Hub gets totals and the day's target without copying
+// meals. The goal is the one get_goal_progress shows (summaryGoalsFor in
+// mcp.ts), so a derived goal cannot disagree with the dashboard. There is no
+// write path.
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
@@ -37,6 +41,10 @@ export interface SummaryDeps {
     config: () => SummaryConfig | null;
     timezoneFor: (userId: string) => Promise<string>;
     mealsOn: (userId: string, day: string, tz: string) => Promise<Meal[]>;
+    goalsOn: (
+        userId: string,
+        day: string,
+    ) => Promise<{ kcal: number | null; protein_g: number | null }>;
 }
 
 const MIN_TOKEN_LENGTH = 16;
@@ -62,6 +70,9 @@ const defaultDeps: SummaryDeps = {
     timezoneFor: async (userId) =>
         timezoneFromProfile(await getProfile(userId)) ?? "UTC",
     mealsOn: (userId, day, tz) => getMealsInRange(userId, day, day, tz),
+    // Lazy: mcp.ts is large and nothing else here needs it at import time.
+    goalsOn: async (userId, day) =>
+        (await import("./mcp.js")).summaryGoalsFor(userId, day),
 };
 
 export function createSummaryRouter(deps: Partial<SummaryDeps> = {}): Hono {
@@ -90,19 +101,37 @@ export function createSummaryRouter(deps: Partial<SummaryDeps> = {}): Hono {
                     400,
                 );
 
-            const meals = await d.mealsOn(userId, day, tz);
+            const [meals, goals] = await Promise.all([
+                d.mealsOn(userId, day, tz),
+                d.goalsOn(userId, day).catch(() => ({
+                    kcal: null,
+                    protein_g: null,
+                })),
+            ]);
             let kcal = 0;
             let protein = 0;
             for (const m of meals) {
                 kcal += m.calories ?? 0;
                 protein += m.protein_g ?? 0;
             }
+            const eaten = Math.round(kcal);
+            const goalKcal =
+                goals.kcal != null && Number.isFinite(goals.kcal)
+                    ? Math.round(goals.kcal)
+                    : null;
+            const goalProtein =
+                goals.protein_g != null && Number.isFinite(goals.protein_g)
+                    ? Math.round(goals.protein_g * 10) / 10
+                    : null;
             // Built field by field: nothing else can leak into the response.
             return c.json({
                 day,
                 meals_logged: meals.length,
-                kcal: Math.round(kcal),
+                kcal: eaten,
                 protein_g: Math.round(protein * 10) / 10,
+                goal_kcal: goalKcal,
+                goal_protein_g: goalProtein,
+                kcal_remaining: goalKcal == null ? null : goalKcal - eaten,
             });
         },
     );
