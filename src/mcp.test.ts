@@ -1513,6 +1513,17 @@ const db = {
         counted: boolean;
     }>,
     recipes: [] as Recipe[],
+    // Ordered start/end events of the timezone read and the meal search, with
+    // an optional delay for each, to show they overlap.
+    lookupEvents: [] as string[],
+    lookupDelayMs: 0,
+};
+
+const lookupStep = async (name: string) => {
+    db.lookupEvents.push(`${name}:start`);
+    if (db.lookupDelayMs > 0)
+        await new Promise((r) => setTimeout(r, db.lookupDelayMs));
+    db.lookupEvents.push(`${name}:end`);
 };
 
 mock.module("./supabase.js", () => ({
@@ -1556,7 +1567,14 @@ mock.module("./supabase.js", () => ({
         if (counted !== null)
             db.calibrationDays.push({ user_id: userId, day, counted });
     },
-    getUserTimezone: async () => db.profile?.timezone ?? "UTC",
+    getUserTimezone: async () => {
+        await lookupStep("tz");
+        return db.profile?.timezone ?? "UTC";
+    },
+    searchMeals: async () => {
+        await lookupStep("search");
+        return db.meals;
+    },
     getNutritionGoals: async () => db.goals,
     getMealsByDate: async () => db.meals,
     getWaterByDate: async () => [],
@@ -1786,6 +1804,8 @@ beforeEach(() => {
     db.weights = [];
     db.calibrationDays = [];
     db.recipes = [];
+    db.lookupEvents = [];
+    db.lookupDelayMs = 0;
 });
 
 interface ToolResult {
@@ -6216,6 +6236,23 @@ describe("set_tracking", () => {
             );
             expect(db.profilePatches).toHaveLength(0);
         });
+    });
+});
+
+describe("search_meals", () => {
+    test("starts the timezone read and the search together", async () => {
+        db.lookupDelayMs = 30;
+        db.meals = [meal({ description: "Oatmeal" })];
+        await withTools(null, async (call) => {
+            const r = await call("search_meals", { queries: ["oat"] });
+            expect(r.isError).toBeFalsy();
+            expect(textOf(r)).toContain("Oatmeal");
+        });
+        const firstEnd = db.lookupEvents.findIndex((e) => e.endsWith(":end"));
+        expect(db.lookupEvents.slice(0, firstEnd).sort()).toEqual([
+            "search:start",
+            "tz:start",
+        ]);
     });
 });
 
