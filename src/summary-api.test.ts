@@ -17,8 +17,15 @@ const meal = (over: Partial<Meal>): Meal =>
         ...over,
     }) as Meal;
 
-function app(meals: Meal[] = [], seen: string[] = []) {
+type Goals = { kcal: number | null; protein_g: number | null };
+
+function app(
+    meals: Meal[] = [],
+    seen: string[] = [],
+    goals: Goals = { kcal: null, protein_g: null },
+) {
     return createSummaryRouter({
+        goalsOn: async () => goals,
         config: () => ({ token: TOKEN, userId: USER }),
         timezoneFor: async () => "UTC",
         mealsOn: async (userId, day) => {
@@ -62,6 +69,9 @@ describe("GET /api/summary", () => {
             meals_logged: 0,
             kcal: 0,
             protein_g: 0,
+            goal_kcal: null,
+            goal_protein_g: null,
+            kcal_remaining: null,
         });
     });
 
@@ -83,15 +93,87 @@ describe("GET /api/summary", () => {
             meals_logged: 3,
             kcal: 1200,
             protein_g: 70.8,
+            goal_kcal: null,
+            goal_protein_g: null,
+            kcal_remaining: null,
         });
         expect(Object.keys(j).sort()).toEqual([
             "day",
+            "goal_kcal",
+            "goal_protein_g",
             "kcal",
+            "kcal_remaining",
             "meals_logged",
             "protein_g",
         ]);
         expect(JSON.stringify(j)).not.toContain("SECRET");
         expect(seen).toEqual([`${USER}:2026-12-01`]);
+    });
+
+    test("a fixed 2000 kcal goal with 1500 eaten leaves 500", async () => {
+        const a = app([meal({ calories: 1500, protein_g: 80 })], [], {
+            kcal: 2000,
+            protein_g: 120,
+        });
+        const r = await get(a, "?day=2026-12-01", TOKEN);
+        expect(r.status).toBe(200);
+        const j = (await r.json()) as Record<string, unknown>;
+        expect(j.goal_kcal).toBe(2000);
+        expect(j.goal_protein_g).toBe(120);
+        expect(j.kcal_remaining).toBe(500);
+        expect(Object.keys(j).sort()).toEqual([
+            "day",
+            "goal_kcal",
+            "goal_protein_g",
+            "kcal",
+            "kcal_remaining",
+            "meals_logged",
+            "protein_g",
+        ]);
+        expect(JSON.stringify(j)).not.toContain("SECRET");
+    });
+
+    test("over the goal gives a negative remainder; a protein-only goal leaves kcal null", async () => {
+        const over = await get(
+            app([meal({ calories: 2300 })], [], {
+                kcal: 2000,
+                protein_g: null,
+            }),
+            "?day=2026-12-01",
+            TOKEN,
+        );
+        expect((await over.json()) as object).toMatchObject({
+            kcal_remaining: -300,
+            goal_protein_g: null,
+        });
+        const p = await get(
+            app([meal({ calories: 100 })], [], { kcal: null, protein_g: 90 }),
+            "?day=2026-12-01",
+            TOKEN,
+        );
+        expect((await p.json()) as object).toMatchObject({
+            goal_kcal: null,
+            goal_protein_g: 90,
+            kcal_remaining: null,
+        });
+    });
+
+    test("a goal lookup that throws still answers 200 with null goals", async () => {
+        const a = createSummaryRouter({
+            config: () => ({ token: TOKEN, userId: USER }),
+            timezoneFor: async () => "UTC",
+            mealsOn: async () => [meal({ calories: 400 })],
+            goalsOn: async () => {
+                throw new Error("db down");
+            },
+        });
+        const r = await get(a as never, "?day=2026-12-01", TOKEN);
+        expect(r.status).toBe(200);
+        expect((await r.json()) as object).toMatchObject({
+            kcal: 400,
+            goal_kcal: null,
+            kcal_remaining: null,
+        });
     });
 
     test("400 on a bad date", async () => {

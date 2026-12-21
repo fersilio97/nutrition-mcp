@@ -40,6 +40,7 @@ import {
     gateAlcohol,
     gateGoals,
     handleMcp,
+    summaryGoalsFor,
 } from "./mcp.js";
 import {
     Client,
@@ -3476,6 +3477,22 @@ describe("every goal reader agrees on today's derived goal", () => {
                 expect(trends.goals[k]).toBe(progress.goals[k]!);
                 expect(summary.goals[k]).toBe(progress.goals[k]!);
             }
+        });
+    });
+
+    test("GET /api/summary's goal is get_goal_progress's goal", async () => {
+        stageBurnUser();
+        await withTools(null, async (call) => {
+            const progress = (await call("get_goal_progress", {}))
+                .structuredContent as { goals: Record<string, number | null> };
+            const g = await summaryGoalsFor("u1", today);
+            expect(g.kcal).toBe(progress.goals.calories!);
+            expect(g.protein_g).toBe(progress.goals.protein_g ?? null);
+        });
+        db.goals = null;
+        expect(await summaryGoalsFor("u1", today)).toEqual({
+            kcal: null,
+            protein_g: null,
         });
     });
 

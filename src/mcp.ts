@@ -701,6 +701,43 @@ async function effectiveGoals(
     );
 }
 
+/** The calorie and protein goal in effect on `day`, for GET /api/summary
+ *  (src/summary-api.ts). The same `effectiveGoals` + `gateAdjustment` pair
+ *  get_goal_progress runs, so a derived goal (burn / rate / date) comes out
+ *  identical on every surface. One day's goal skips the 90-day metabolism span
+ *  (see effectiveGoals). Null figures mean no goal; a failure to compute one
+ *  is also null, never an error: the totals are still worth returning. */
+export async function summaryGoalsFor(
+    userId: string,
+    day: string,
+): Promise<{ kcal: number | null; protein_g: number | null }> {
+    try {
+        const [profile, stored, activity] = await Promise.all([
+            getProfile(userId),
+            getNutritionGoals(userId),
+            activityOrNull(userId, day),
+        ]);
+        if (!stored) return { kcal: null, protein_g: null };
+        const adj = gateAdjustment(
+            await effectiveGoals(
+                userId,
+                profile,
+                stored,
+                day,
+                activity?.active_kcal,
+            ),
+            profile,
+        );
+        return {
+            kcal: adj.goals?.daily_calories ?? null,
+            protein_g: adj.goals?.daily_protein_g ?? null,
+        };
+    } catch (err) {
+        console.error(`[summary] goal unavailable: ${err}`);
+        return { kcal: null, protein_g: null };
+    }
+}
+
 /** effectiveGoals for many days at once: one dashboard payload for the whole
  *  window instead of one per day. Used by every multi-day reader
  *  (get_nutrition_summary, get_trends) so their goals are the same figures
