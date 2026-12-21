@@ -5220,9 +5220,17 @@ export function registerTools(
                                 "Loom isn't connected for this account.",
                             );
                         const date = (args as { date?: string }).date;
-                        const day =
-                            date ?? todayInTz(await getUserTimezone(userId));
-                        return text(await loomPlanText(loom, day));
+                        const tz = await getUserTimezone(userId);
+                        const day = date ?? todayInTz(tz);
+                        // Hide dishes already logged that day; never blocks the plan.
+                        const logged = await getMealsByDate(
+                            userId,
+                            day,
+                            tz,
+                        ).catch(() => []);
+                        return text(
+                            await loomPlanText(loom, day, fetch, logged),
+                        );
                     }
                     if (args.action === "list") {
                         const list = await listRecipes(userId);

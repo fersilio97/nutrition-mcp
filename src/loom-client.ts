@@ -199,6 +199,8 @@ export function loomApi(
 
 /** One planned dish for a day, normalised from a Loom meal-plan slot. */
 export interface LoomPlanEntry {
+    /** The Loom slot's id; "" when Loom sent none. Carried so a later write-back can address the slot. */
+    slot_id: string;
     recipe_slug: string;
     name: string;
     servings: number;
@@ -261,6 +263,12 @@ export async function loomPlanForDay(
         if (typeof s.meal !== "string" || !PLAN_MEALS.has(s.meal)) continue;
         const servings = Number(s.servings);
         entries.push({
+            slot_id:
+                typeof s.id === "string"
+                    ? s.id
+                    : typeof s.id === "number"
+                      ? String(s.id)
+                      : "",
             recipe_slug: s.recipe_slug,
             name:
                 typeof s.title === "string" && s.title
@@ -439,6 +447,39 @@ export function formatCandidates(
     return `${head}\n${lines.join("\n")}\nLog with log_meal loom_items: {recipe: slug, servings}, {food: id, amount, unit} or {meal: id} (a saved meal logs all its parts). A recipe without figures can't be logged from Loom.`;
 }
 
+/** The part of a logged meal the plan filter reads. */
+export interface LoggedMealRef {
+    meal_type: string | null;
+    items?: { name: string; source?: string | null }[] | null;
+}
+
+/**
+ * Plan entries not yet logged today. A meal is only stored with its resolved
+ * items (the `loom_items` ref itself is not kept), and a recipe item carries
+ * the recipe's title as its name, so an entry counts as eaten when a meal of
+ * the same meal_type has a recipe-sourced item with that name. Anything less
+ * certain (another meal_type, edited or estimated items) keeps the entry: a
+ * dish shown twice is cheaper than a dish hidden wrongly.
+ */
+export function unloggedPlanEntries(
+    entries: LoomPlanEntry[],
+    logged: LoggedMealRef[],
+): LoomPlanEntry[] {
+    const norm = (x: string) => x.trim().toLowerCase();
+    return entries.filter(
+        (e) =>
+            !logged.some(
+                (m) =>
+                    m.meal_type === e.meal_type &&
+                    m.items?.some(
+                        (it) =>
+                            it.source === "recipe" &&
+                            norm(it.name) === norm(e.name),
+                    ),
+            ),
+    );
+}
+
 /**
  * manage_recipes action 'plan': model-facing text for the day's Loom meal
  * plan. Each entry carries a ready `loom_items` ref for log_meal. Never
@@ -448,6 +489,7 @@ export async function loomPlanText(
     cfg: LoomConfig | null,
     date: string,
     fetchImpl: typeof fetch = fetch,
+    logged: LoggedMealRef[] = [],
 ): Promise<string> {
     let plan: LoomPlan;
     try {
@@ -460,7 +502,10 @@ export async function loomPlanText(
     if (!plan.enabled) return "Loom isn't connected for this account.";
     if (!plan.entries.length)
         return `Nothing is planned in Loom for ${date}. Estimate the meal and log it with items instead.`;
-    const lines = plan.entries.map(
+    const entries = unloggedPlanEntries(plan.entries, logged);
+    if (!entries.length)
+        return `Everything planned in Loom for ${date} is already logged.`;
+    const lines = entries.map(
         (e) =>
             `- ${e.meal_type}: "${e.name}", ${e.servings} serving${e.servings === 1 ? "" : "s"}: ${JSON.stringify({ recipe: e.recipe_slug, servings: e.servings })}`,
     );
