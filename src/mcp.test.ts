@@ -6652,3 +6652,31 @@ describe("tool count and server version stay consistent", () => {
         expect(m![1]).toBe(pkg.version);
     });
 });
+
+describe("tool descriptions only name tools that exist", () => {
+    test("every get_*/set_* name quoted in a description is registered", async () => {
+        const server = new McpServer(
+            { name: "t", version: "0.0.0" },
+            { capabilities: { tools: {}, resources: {} } },
+        );
+        registerTools(server, "u1", true, null);
+        const [ct, st] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "c", version: "0.0.0" });
+        await Promise.all([server.connect(st), client.connect(ct)]);
+        const { tools } = await client.listTools();
+        await client.close();
+        await server.close();
+
+        const registered = new Set(tools.map((t) => t.name));
+        const dangling: string[] = [];
+        for (const t of tools) {
+            const names = (t.description ?? "").match(
+                /\b(?:get|set)_[a-z_]+\b/g,
+            );
+            for (const n of names ?? []) {
+                if (!registered.has(n)) dangling.push(`${t.name} -> ${n}`);
+            }
+        }
+        expect(dangling).toEqual([]);
+    });
+});
