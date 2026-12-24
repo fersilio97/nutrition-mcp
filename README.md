@@ -139,22 +139,25 @@ Requires Bun 1.x (matches the Dockerfile's `oven/bun:1` base image; no exact min
 
 ### 2. Environment variables
 
-| Variable                | Description                                                                                                                                                    |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SUPABASE_URL`          | Your Supabase project URL                                                                                                                                      |
-| `SUPABASE_SECRET_KEY`   | Supabase service role key (bypasses RLS)                                                                                                                       |
-| `OAUTH_CLIENT_ID`       | Random string for OAuth client identification                                                                                                                  |
-| `OAUTH_CLIENT_SECRET`   | Random string for OAuth client authentication                                                                                                                  |
-| `ALLOWED_ORIGINS`       | _(optional)_ Comma-separated list of extra browser origins allowed to call `/mcp` via CORS — `localhost`/`127.0.0.1` on any port are always allowed regardless |
-| `GOOGLE_CLIENT_ID`      | _(optional)_ Google OAuth client ID for "Sign in with Google"                                                                                                  |
-| `GOOGLE_CLIENT_SECRET`  | _(optional)_ Google OAuth client secret                                                                                                                        |
-| `OFF_USER_AGENT`        | Open Food Facts User-Agent for barcode lookups, in the form `AppName (email)`                                                                                  |
-| `PATREON_CLIENT_ID`     | _(optional)_ Patreon OAuth client ID, for showing recent posts on the landing page's Support section                                                           |
-| `PATREON_CLIENT_SECRET` | _(optional)_ Patreon OAuth client secret                                                                                                                       |
-| `PATREON_CAMPAIGN_ID`   | _(optional)_ Patreon campaign ID to fetch posts from                                                                                                           |
-| `PATREON_ACCESS_TOKEN`  | _(optional)_ Creator's Access Token from Patreon's client management page — one-time bootstrap seed, see below                                                 |
-| `PATREON_REFRESH_TOKEN` | _(optional)_ Creator's Refresh Token from the same page — one-time bootstrap seed, see below                                                                   |
-| `PORT`                  | Server port (default: `8080`)                                                                                                                                  |
+| Variable                   | Description                                                                                                                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SUPABASE_URL`             | Your Supabase project URL                                                                                                                                                            |
+| `SUPABASE_SECRET_KEY`      | Supabase service role key (bypasses RLS)                                                                                                                                             |
+| `OAUTH_CLIENT_ID`          | Random string for OAuth client identification                                                                                                                                        |
+| `OAUTH_CLIENT_SECRET`      | Random string for OAuth client authentication                                                                                                                                        |
+| `ALLOWED_ORIGINS`          | _(optional)_ Comma-separated list of extra browser origins allowed to call `/mcp` via CORS — `localhost`/`127.0.0.1` on any port are always allowed regardless                       |
+| `GOOGLE_CLIENT_ID`         | _(optional)_ Google OAuth client ID for "Sign in with Google"                                                                                                                        |
+| `GOOGLE_CLIENT_SECRET`     | _(optional)_ Google OAuth client secret                                                                                                                                              |
+| `OFF_USER_AGENT`           | Open Food Facts User-Agent for barcode lookups, in the form `AppName (email)`                                                                                                        |
+| `PATREON_CLIENT_ID`        | _(optional)_ Patreon OAuth client ID, for showing recent posts on the landing page's Support section                                                                                 |
+| `PATREON_CLIENT_SECRET`    | _(optional)_ Patreon OAuth client secret                                                                                                                                             |
+| `PATREON_CAMPAIGN_ID`      | _(optional)_ Patreon campaign ID to fetch posts from                                                                                                                                 |
+| `PATREON_ACCESS_TOKEN`     | _(optional)_ Creator's Access Token from Patreon's client management page — one-time bootstrap seed, see below                                                                       |
+| `PATREON_REFRESH_TOKEN`    | _(optional)_ Creator's Refresh Token from the same page — one-time bootstrap seed, see below                                                                                         |
+| `PORT`                     | Server port (default: `8080`)                                                                                                                                                        |
+| `HOST`                     | _(optional)_ Address the server binds to (default: `0.0.0.0`)                                                                                                                        |
+| `OAUTH_REDIRECT_ALLOWLIST` | _(optional)_ Comma-separated extra OAuth redirect URIs to accept, e.g. for a custom-scheme client. An entry ending in `*` is a prefix match; loopback `http` URIs are always allowed |
+| `DASHBOARD_ENABLED`        | _(optional)_ Set to `true` to serve the personal dashboard at `/dashboard` (default: off)                                                                                            |
 
 Generate OAuth credentials:
 
