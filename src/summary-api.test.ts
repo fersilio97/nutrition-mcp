@@ -66,6 +66,8 @@ describe("GET /api/summary", () => {
         expect(r.status).toBe(200);
         expect(await r.json()).toEqual({
             day: "2026-12-01",
+            timezone: "UTC",
+            timezone_configured: true,
             meals_logged: 0,
             kcal: 0,
             protein_g: 0,
@@ -90,6 +92,8 @@ describe("GET /api/summary", () => {
         const j = (await r.json()) as Record<string, unknown>;
         expect(j).toEqual({
             day: "2026-12-01",
+            timezone: "UTC",
+            timezone_configured: true,
             meals_logged: 3,
             kcal: 1200,
             protein_g: 70.8,
@@ -105,6 +109,8 @@ describe("GET /api/summary", () => {
             "kcal_remaining",
             "meals_logged",
             "protein_g",
+            "timezone",
+            "timezone_configured",
         ]);
         expect(JSON.stringify(j)).not.toContain("SECRET");
         expect(seen).toEqual([`${USER}:2026-12-01`]);
@@ -129,6 +135,8 @@ describe("GET /api/summary", () => {
             "kcal_remaining",
             "meals_logged",
             "protein_g",
+            "timezone",
+            "timezone_configured",
         ]);
         expect(JSON.stringify(j)).not.toContain("SECRET");
     });
@@ -174,6 +182,40 @@ describe("GET /api/summary", () => {
             goal_kcal: null,
             kcal_remaining: null,
         });
+    });
+
+    test("reports the profile's timezone, for the default day and an explicit one", async () => {
+        const a = createSummaryRouter({
+            config: () => ({ token: TOKEN, userId: USER }),
+            timezoneFor: async () => "Europe/Madrid",
+            mealsOn: async () => [],
+            goalsOn: async () => ({ kcal: null, protein_g: null }),
+        });
+        for (const q of ["", "?day=2026-12-01"]) {
+            const r = await get(a as never, q, TOKEN);
+            expect(r.status).toBe(200);
+            expect((await r.json()) as object).toMatchObject({
+                timezone: "Europe/Madrid",
+                timezone_configured: true,
+            });
+        }
+    });
+
+    test("a never-set timezone falls back to UTC and says so", async () => {
+        const a = createSummaryRouter({
+            config: () => ({ token: TOKEN, userId: USER }),
+            timezoneFor: async () => null,
+            mealsOn: async () => [],
+            goalsOn: async () => ({ kcal: null, protein_g: null }),
+        });
+        for (const q of ["", "?day=2026-12-01"]) {
+            const r = await get(a as never, q, TOKEN);
+            expect(r.status).toBe(200);
+            expect((await r.json()) as object).toMatchObject({
+                timezone: "UTC",
+                timezone_configured: false,
+            });
+        }
     });
 
     test("400 on a bad date", async () => {
