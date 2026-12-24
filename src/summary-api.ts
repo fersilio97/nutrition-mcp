@@ -8,9 +8,12 @@
 //   SUMMARY_TOKEN     the shared secret (16+ characters; shorter is ignored)
 //   SUMMARY_USER_ID   the user it may read
 //
-// With either unset every request is a 401. The response carries exactly seven
-// fields (day, meals_logged, kcal, protein_g, plus the nullable goal_kcal,
-// goal_protein_g, kcal_remaining) and never a meal name or any other field: the
+// With either unset every request is a 401. The response carries exactly nine
+// fields (day, timezone, timezone_configured, meals_logged, kcal, protein_g,
+// plus the nullable goal_kcal, goal_protein_g, kcal_remaining) and never a meal
+// name or any other field. `timezone` is the IANA zone the day was cut in ("UTC"
+// when the profile has none) and `timezone_configured` is true only when the
+// profile sets one, so a sibling app can warn when its own zone differs: the
 // point is that Life Hub gets totals and the day's target without copying
 // meals. The goal is the one get_goal_progress shows (summaryGoalsFor in
 // mcp.ts), so a derived goal cannot disagree with the dashboard. There is no
@@ -39,7 +42,9 @@ export interface SummaryConfig {
 
 export interface SummaryDeps {
     config: () => SummaryConfig | null;
-    timezoneFor: (userId: string) => Promise<string>;
+    /** The profile's timezone, or null when never set (the route then cuts
+     *  the day in UTC and reports `timezone_configured: false`). */
+    timezoneFor: (userId: string) => Promise<string | null>;
     mealsOn: (userId: string, day: string, tz: string) => Promise<Meal[]>;
     goalsOn: (
         userId: string,
@@ -68,7 +73,7 @@ function tokensMatch(presented: string, expected: string): boolean {
 const defaultDeps: SummaryDeps = {
     config: () => summaryConfigFromEnv(),
     timezoneFor: async (userId) =>
-        timezoneFromProfile(await getProfile(userId)) ?? "UTC",
+        timezoneFromProfile(await getProfile(userId)),
     mealsOn: (userId, day, tz) => getMealsInRange(userId, day, day, tz),
     // Lazy: mcp.ts is large and nothing else here needs it at import time.
     goalsOn: async (userId, day) =>
@@ -89,7 +94,8 @@ export function createSummaryRouter(deps: Partial<SummaryDeps> = {}): Hono {
         rateLimit,
         async (c) => {
             const userId = c.get("userId");
-            const tz = await d.timezoneFor(userId);
+            const configuredTz = await d.timezoneFor(userId);
+            const tz = configuredTz ?? "UTC";
             const raw = c.req.query("day");
             const day = raw === undefined ? todayInTz(tz) : raw;
             if (!isLocalDate(day))
@@ -126,6 +132,8 @@ export function createSummaryRouter(deps: Partial<SummaryDeps> = {}): Hono {
             // Built field by field: nothing else can leak into the response.
             return c.json({
                 day,
+                timezone: tz,
+                timezone_configured: configuredTz != null,
                 meals_logged: meals.length,
                 kcal: eaten,
                 protein_g: Math.round(protein * 10) / 10,

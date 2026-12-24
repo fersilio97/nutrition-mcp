@@ -249,6 +249,9 @@ On the maintainer's self-hosted instance, merging to `main` deploys automaticall
 | `POST /token`                                 | Token exchange                                                              |
 | `GET /favicon.ico`                            | Server icon                                                                 |
 | `ALL /mcp`                                    | MCP endpoint (authenticated)                                                |
+| `GET /api/summary?day=YYYY-MM-DD`             | Service-token daily totals (see below)                                      |
+
+`GET /api/summary` (Bearer `SUMMARY_TOKEN`, scoped to `SUMMARY_USER_ID`) returns `day`, `timezone`, `timezone_configured`, `meals_logged`, `kcal`, `protein_g`, `goal_kcal`, `goal_protein_g` and `kcal_remaining`. `timezone` is the IANA zone used to cut the day (`"UTC"` when the profile has none) and `timezone_configured` is `true` only when the profile has a timezone set, so a consumer can warn when its own zone differs.
 
 ## Deploy
 
