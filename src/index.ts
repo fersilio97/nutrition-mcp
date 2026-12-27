@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import { createOAuthRouter } from "./oauth.js";
@@ -341,27 +341,28 @@ app.get("/llms.txt", async (c) => {
     });
 });
 
+// Short shared cache for the public site (HTML, CSS, JS). Kept brief so a
+// deploy propagates within minutes; stale-while-revalidate hides the refetch.
+// Dashboard and /api routes deliberately do not use this.
+const SITE_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=3600";
+const sitePage = async (c: Context, path: string) => {
+    c.header("Cache-Control", SITE_CACHE_CONTROL);
+    return c.html(await Bun.file(path).text());
+};
+
 // Landing page
-app.get("/", async (c) => {
-    return c.html(await Bun.file("./public/index.html").text());
-});
+app.get("/", (c) => sitePage(c, "./public/index.html"));
 
 // Privacy Policy
-app.get("/privacy", async (c) => {
-    return c.html(await Bun.file("./public/privacy.html").text());
-});
+app.get("/privacy", (c) => sitePage(c, "./public/privacy.html"));
 app.get("/privacy/", (c) => c.redirect("/privacy", 301));
 
 // Terms of Service
-app.get("/terms", async (c) => {
-    return c.html(await Bun.file("./public/terms.html").text());
-});
+app.get("/terms", (c) => sitePage(c, "./public/terms.html"));
 app.get("/terms/", (c) => c.redirect("/terms", 301));
 
 // Tools reference — the full list of MCP tools with descriptions and examples.
-app.get("/tools", async (c) => {
-    return c.html(await Bun.file("./public/tools.html").text());
-});
+app.get("/tools", (c) => sitePage(c, "./public/tools.html"));
 app.get("/tools/", (c) => c.redirect("/tools", 301));
 
 // SEO comparison / "alternative to X" landing pages. Each targets long-tail
@@ -372,9 +373,7 @@ app.get("/tools/", (c) => c.redirect("/tools", 301));
 // so tests can import it directly instead of regex-scraping it out of this
 // file's source text.
 for (const [path, file] of Object.entries(ALT_PAGES)) {
-    app.get(path, async (c) =>
-        c.html(await Bun.file(`./public/${file}`).text()),
-    );
+    app.get(path, (c) => sitePage(c, `./public/${file}`));
     // Redirect the trailing-slash variant to the canonical no-slash URL so a
     // stray "/myfitnesspal-mcp/" link doesn't 404.
     app.get(`${path}/`, (c) => c.redirect(path, 301));
@@ -391,9 +390,7 @@ for (const [path, file] of Object.entries(ALT_PAGES)) {
 for (const locale of LOCALES) {
     for (const [suffix, file] of Object.entries(PAGE_ROUTES)) {
         const path = `/${locale}${suffix}`;
-        app.get(path, async (c) =>
-            c.html(await Bun.file(`./public/${locale}/${file}`).text()),
-        );
+        app.get(path, (c) => sitePage(c, `./public/${locale}/${file}`));
         app.get(`${path}/`, (c) => c.redirect(path, 301));
     }
 }
@@ -401,7 +398,10 @@ for (const locale of LOCALES) {
 // CSS
 app.get("/styles.css", async (c) => {
     const file = Bun.file("./public/styles.css");
-    return c.body(await file.text(), 200, { "Content-Type": "text/css" });
+    return c.body(await file.text(), 200, {
+        "Content-Type": "text/css",
+        "Cache-Control": SITE_CACHE_CONTROL,
+    });
 });
 
 // Shared site script: theme toggle, header, mobile menu, scroll effects.
@@ -410,6 +410,7 @@ app.get("/site.js", async (c) => {
     const file = Bun.file("./public/site.js");
     return c.body(await file.text(), 200, {
         "Content-Type": "text/javascript; charset=utf-8",
+        "Cache-Control": SITE_CACHE_CONTROL,
     });
 });
 

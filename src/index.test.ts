@@ -219,3 +219,39 @@ describe("GET /api/patreon-posts", () => {
         }
     });
 });
+
+describe("public site caching", () => {
+    test.each([
+        "/",
+        "/tools",
+        "/privacy",
+        "/terms",
+        "/de",
+        "/styles.css",
+        "/site.js",
+    ])("%s sends a short public Cache-Control", async (path) => {
+        const r = await app.request(`http://x${path}`);
+        if (path === "/de") {
+            // locale pages exist only after gen:all; skip if not built
+            if (r.status !== 200) return;
+        }
+        expect(r.status).toBe(200);
+        const cc = r.headers.get("cache-control") ?? "";
+        expect(cc).toContain("public");
+        expect(cc).toMatch(/max-age=[1-9]\d*/);
+        expect(cc).toContain("stale-while-revalidate");
+    });
+
+    test("an alternatives page is cached too", async () => {
+        const r = await app.request("http://x/myfitnesspal-mcp");
+        expect(r.status).toBe(200);
+        expect(r.headers.get("cache-control")).toContain("max-age=300");
+    });
+
+    test("the dashboard is not given the site cache header", async () => {
+        const r = await app.request("http://x/api/dashboard/data");
+        expect(r.headers.get("cache-control") ?? "").not.toContain(
+            "stale-while-revalidate",
+        );
+    });
+});
