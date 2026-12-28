@@ -2,6 +2,7 @@ import { test, expect, describe } from "bun:test";
 import {
     adjustGoalsForActivity,
     checkActiveKcal,
+    derivedAdjustment,
     describeCalorieGoal,
     macrosFromDeltaE,
     MAX_ACTIVE_KCAL,
@@ -81,6 +82,159 @@ describe("adjustGoalsForActivity", () => {
         adjustGoalsForActivity(g, 300);
         expect(g.daily_calories).toBe(1800);
         expect(g.daily_protein_g).toBe(135);
+    });
+});
+
+describe("derivedAdjustment", () => {
+    const row = (
+        over: Partial<Parameters<typeof derivedAdjustment>[1]> = {},
+    ) => ({
+        goal_calories: 2100,
+        active_kcal: 300,
+        goal_active_kcal: 300,
+        goal_protein_g: 135,
+        goal_carbs_g: 240,
+        goal_fat_g: 66.7,
+        ...over,
+    });
+
+    test("derived=true: row figures become the goals, base is goal minus active, derived is set", () => {
+        const stored = goals();
+        const adj = derivedAdjustment(stored, row());
+        expect(adj.derived).toBe(true);
+        expect(adj.goals).toMatchObject({
+            daily_calories: 2100,
+            daily_protein_g: 135,
+            daily_carbs_g: 240,
+            daily_fat_g: 66.7,
+            // untouched fields come from the stored row
+            daily_fiber_g: 30,
+            daily_water_ml: 2500,
+        });
+        expect(adj.activeKcal).toBe(300);
+        expect(adj.base?.daily_calories).toBe(1800);
+        // protein is the same in base and adjusted goals (held)
+        expect(adj.base?.daily_protein_g).toBe(adj.goals?.daily_protein_g!);
+        expect(adj.factor).toBeCloseTo(2100 / 1800, 10);
+        // the input is not mutated
+        expect(stored.daily_calories).toBe(1800);
+    });
+
+    test("derived=false: result is flagged so every macro scales with the calories", () => {
+        const adj = derivedAdjustment(goals(), row(), false);
+        expect(adj.derived).toBe(false);
+        expect(adj.goals?.daily_calories).toBe(2100);
+        expect(adj.base?.daily_calories).toBe(1800);
+        expect(adj.factor).toBeCloseTo(2100 / 1800, 10);
+    });
+
+    test("derived=false with no active keeps the flag on the unchanged result", () => {
+        const adj = derivedAdjustment(
+            goals(),
+            row({ active_kcal: null, goal_active_kcal: null }),
+            false,
+        );
+        expect(adj.derived).toBe(false);
+        expect(adj.base).toBeNull();
+    });
+
+    test("goal_active_kcal wins over active_kcal when both are present", () => {
+        const adj = derivedAdjustment(
+            goals(),
+            row({ active_kcal: 100, goal_active_kcal: 300 }),
+        );
+        expect(adj.activeKcal).toBe(300);
+        expect(adj.base?.daily_calories).toBe(1800);
+    });
+
+    test("null goal_active_kcal falls back to active_kcal", () => {
+        const adj = derivedAdjustment(
+            goals(),
+            row({ goal_active_kcal: null, active_kcal: 250 }),
+        );
+        expect(adj.activeKcal).toBe(250);
+        expect(adj.base?.daily_calories).toBe(1850);
+    });
+
+    test("an omitted goal_active_kcal also falls back to active_kcal", () => {
+        const { goal_active_kcal: _omit, ...rest } = row();
+        const adj = derivedAdjustment(goals(), { ...rest, active_kcal: 250 });
+        expect(adj.activeKcal).toBe(250);
+    });
+
+    test("null active_kcal (and no goal_active_kcal) means nothing was added", () => {
+        const adj = derivedAdjustment(
+            goals(),
+            row({ active_kcal: null, goal_active_kcal: null }),
+        );
+        expect(adj).toMatchObject({
+            base: null,
+            activeKcal: null,
+            factor: 1,
+            derived: true,
+        });
+        expect(adj.goals?.daily_calories).toBe(2100);
+    });
+
+    test("zero active counts as not synced", () => {
+        const adj = derivedAdjustment(
+            goals(),
+            row({ active_kcal: 0, goal_active_kcal: null }),
+        );
+        expect(adj.activeKcal).toBeNull();
+        expect(adj.base).toBeNull();
+    });
+
+    test("fractional active is rounded", () => {
+        const adj = derivedAdjustment(
+            goals(),
+            row({ goal_active_kcal: 300.6 }),
+        );
+        expect(adj.activeKcal).toBe(301);
+        expect(adj.base?.daily_calories).toBe(1799);
+    });
+
+    test("null macro goals stay null on the result", () => {
+        const adj = derivedAdjustment(
+            goals(),
+            row({ goal_protein_g: null, goal_carbs_g: null, goal_fat_g: null }),
+        );
+        expect(adj.goals).toMatchObject({
+            daily_protein_g: null,
+            daily_carbs_g: null,
+            daily_fat_g: null,
+            daily_calories: 2100,
+        });
+        expect(adj.base).toMatchObject({
+            daily_protein_g: null,
+            daily_carbs_g: null,
+            daily_fat_g: null,
+        });
+    });
+
+    test("a null stored goals argument builds goals from a blank row", () => {
+        const adj = derivedAdjustment(null, row());
+        expect(adj.goals).toMatchObject({
+            user_id: "",
+            daily_calories: 2100,
+            daily_protein_g: 135,
+            daily_carbs_g: 240,
+            daily_fat_g: 66.7,
+            daily_fiber_g: null,
+            daily_water_ml: null,
+            calorie_goal_mode: null,
+        });
+        expect(adj.base?.daily_calories).toBe(1800);
+        expect(adj.activeKcal).toBe(300);
+    });
+
+    test("active at or above the goal leaves the factor at 1", () => {
+        const adj = derivedAdjustment(
+            goals(),
+            row({ goal_calories: 300, goal_active_kcal: 300 }),
+        );
+        expect(adj.base?.daily_calories).toBe(0);
+        expect(adj.factor).toBe(1);
     });
 });
 
