@@ -10,6 +10,7 @@ import {
     balanceGrams,
     weightOn,
     weightTrend,
+    weightSlope,
     projectTargetDate,
     checkBodyPatch,
 } from "./body.js";
@@ -146,5 +147,94 @@ describe("checkBodyPatch", () => {
             false,
         );
         expect(checkBodyPatch({ sex: "other" }, today).ok).toBe(false);
+    });
+});
+
+describe("weightSlope", () => {
+    const w = (date: string, weight_g: number) => ({ date, weight_g });
+
+    test("returns null with fewer than two distinct days", () => {
+        expect(weightSlope([])).toBeNull();
+        expect(weightSlope([w("2026-01-01", 80_000)])).toBeNull();
+        // Several readings on one day are still one day.
+        expect(
+            weightSlope([w("2026-01-01", 80_000), w("2026-01-01", 80_200)]),
+        ).toBeNull();
+    });
+
+    test("averages same-day readings into one point", () => {
+        const r = weightSlope([
+            w("2026-01-01", 80_000),
+            w("2026-01-01", 80_200),
+            w("2026-01-02", 79_900),
+        ])!;
+        expect(r.days).toBe(2);
+        expect(r.points[0]!.weight_g).toBe(80_100);
+        expect(r.g_per_day).toBeCloseTo(-200, 9);
+    });
+
+    test("an exact linear series gives the exact slope and se 0", () => {
+        const r = weightSlope([
+            w("2026-01-01", 80_000),
+            w("2026-01-02", 79_900),
+            w("2026-01-03", 79_800),
+            w("2026-01-04", 79_700),
+        ])!;
+        expect(r.g_per_day).toBeCloseTo(-100, 9);
+        expect(r.se_g_per_day).toBeCloseTo(0, 9);
+        expect(r.points.map((p) => p.fit_g)).toEqual([
+            80_000, 79_900, 79_800, 79_700,
+        ]);
+    });
+
+    test("two days give se 0", () => {
+        const r = weightSlope([
+            w("2026-01-01", 80_000),
+            w("2026-01-03", 79_800),
+        ])!;
+        expect(r.g_per_day).toBeCloseTo(-100, 9);
+        expect(r.se_g_per_day).toBe(0);
+        expect(r.days).toBe(2);
+    });
+
+    test("a noisy series has a non-zero se", () => {
+        const r = weightSlope([
+            w("2026-01-01", 80_000),
+            w("2026-01-02", 80_300),
+            w("2026-01-03", 79_700),
+            w("2026-01-04", 79_900),
+            w("2026-01-05", 79_600),
+        ])!;
+        expect(r.se_g_per_day).toBeGreaterThan(0);
+        expect(r.g_per_day).toBeLessThan(0);
+    });
+
+    test("unsorted input gives the same result as sorted", () => {
+        const sorted = [
+            w("2026-01-01", 80_000),
+            w("2026-01-02", 80_300),
+            w("2026-01-04", 79_700),
+            w("2026-01-08", 79_500),
+        ];
+        const shuffled = [sorted[2]!, sorted[0]!, sorted[3]!, sorted[1]!];
+        expect(weightSlope(shuffled)).toEqual(weightSlope(sorted));
+    });
+
+    test("reports first_date, last_date, span_days and days", () => {
+        const r = weightSlope([
+            w("2026-01-11", 79_000),
+            w("2026-01-01", 80_000),
+            w("2026-01-05", 79_500),
+            w("2026-01-05", 79_500),
+        ])!;
+        expect(r.first_date).toBe("2026-01-01");
+        expect(r.last_date).toBe("2026-01-11");
+        expect(r.span_days).toBe(10);
+        expect(r.days).toBe(3);
+        expect(r.points.map((p) => p.date)).toEqual([
+            "2026-01-01",
+            "2026-01-05",
+            "2026-01-11",
+        ]);
     });
 });
