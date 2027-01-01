@@ -543,6 +543,77 @@ describe("fetchAllPages", () => {
         const result = await fetchAllPages(fetchPage, 5);
         expect(result.map((r) => r.id)).toEqual(rows.map((r) => r.id));
     });
+
+    describe("with a known total", () => {
+        test("preserves order even when later pages resolve first", async () => {
+            const rows = Array.from({ length: 23 }, (_, i) => i);
+            // Earlier pages are slower, so completion order is reversed.
+            const fetchPage = async (from: number, to: number) => {
+                await Bun.sleep(Math.max(0, 30 - from));
+                return rows.slice(from, to + 1);
+            };
+            expect(await fetchAllPages(fetchPage, 5, rows.length)).toEqual(
+                rows,
+            );
+        });
+
+        test("never has more than 4 fetches in flight, and uses all 4", async () => {
+            let inFlight = 0;
+            let peak = 0;
+            const fetchPage = async (from: number, to: number) => {
+                inFlight++;
+                peak = Math.max(peak, inFlight);
+                await Bun.sleep(5);
+                inFlight--;
+                return Array.from(
+                    { length: to - from + 1 },
+                    (_, i) => from + i,
+                );
+            };
+            const result = await fetchAllPages(fetchPage, 10, 200);
+            expect(result).toHaveLength(200);
+            expect(peak).toBe(4);
+        });
+
+        test("exact multiple of pageSize makes no extra empty-page fetch", async () => {
+            const rows = Array.from({ length: 2000 }, (_, i) => i);
+            const { fetchPage, calls } = paged(rows);
+            const result = await fetchAllPages(fetchPage, 1000, 2000);
+            expect(result).toEqual(rows);
+            expect(calls.slice().sort((a, b) => a[0] - b[0])).toEqual([
+                [0, 999],
+                [1000, 1999],
+            ]);
+        });
+
+        test("partial last page and single-page totals", async () => {
+            const rows = Array.from({ length: 25 }, (_, i) => i);
+            const a = paged(rows);
+            expect(await fetchAllPages(a.fetchPage, 10, 25)).toEqual(rows);
+            expect(a.calls).toHaveLength(3);
+            const b = paged(rows.slice(0, 5));
+            expect(await fetchAllPages(b.fetchPage, 10, 5)).toEqual(
+                rows.slice(0, 5),
+            );
+            expect(b.calls).toEqual([[0, 9]]);
+        });
+
+        test("a zero total fetches nothing", async () => {
+            const { fetchPage, calls } = paged<number>([]);
+            expect(await fetchAllPages(fetchPage, 10, 0)).toEqual([]);
+            expect(calls).toEqual([]);
+        });
+
+        test("a failing page rejects the whole fetch", async () => {
+            const fetchPage = async (from: number) => {
+                if (from === 10) throw new Error("boom");
+                return [from];
+            };
+            await expect(fetchAllPages(fetchPage, 10, 50)).rejects.toThrow(
+                "boom",
+            );
+        });
+    });
 });
 
 describe("timezoneLevels", () => {

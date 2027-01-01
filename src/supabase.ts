@@ -610,11 +610,42 @@ export async function existingMealIds(
  * at PostgREST's `db-max-rows` (default 1000), so any query that can return
  * more rows than that must page through `.range()` instead of relying on one
  * request to return everything.
+ *
+ * When `expected` (an exact row total, e.g. from a count query) is given, the
+ * page ranges are computed up front — `ceil(expected / pageSize)` of them, so
+ * a total that is an exact multiple of `pageSize` costs no extra empty-page
+ * fetch — and fetched with at most `FETCH_PAGES_CONCURRENCY` requests in
+ * flight. Rows still come back in page order. A page that returns short is not
+ * treated as the end there; callers reconcile the result against their count.
+ * Without `expected` it stays sequential and stops on the first short page.
  */
+export const FETCH_PAGES_CONCURRENCY = 4;
+
 export async function fetchAllPages<T>(
     fetchPage: (from: number, to: number) => Promise<T[]>,
     pageSize = 1000,
+    expected?: number,
 ): Promise<T[]> {
+    if (expected !== undefined) {
+        const pageCount = Math.ceil(expected / pageSize);
+        const pages: T[][] = new Array(pageCount);
+        let next = 0;
+        const worker = async () => {
+            while (next < pageCount) {
+                const i = next++;
+                const from = i * pageSize;
+                pages[i] = await fetchPage(from, from + pageSize - 1);
+            }
+        };
+        await Promise.all(
+            Array.from(
+                { length: Math.min(FETCH_PAGES_CONCURRENCY, pageCount) },
+                worker,
+            ),
+        );
+        return pages.flat();
+    }
+
     const all: T[] = [];
     for (let from = 0; ; from += pageSize) {
         const page = await fetchPage(from, from + pageSize - 1);
@@ -639,18 +670,22 @@ export async function getAllMeals(userId: string): Promise<Meal[]> {
     const expected = await countMeals(userId);
     if (expected === 0) return [];
 
-    const meals = await fetchAllPages<Meal>(async (from, to) => {
-        const { data, error } = await getSupabase()
-            .from("meals")
-            .select("*")
-            .eq("user_id", userId)
-            .order("logged_at", { ascending: true })
-            .order("id", { ascending: true })
-            .range(from, to);
+    const meals = await fetchAllPages<Meal>(
+        async (from, to) => {
+            const { data, error } = await getSupabase()
+                .from("meals")
+                .select("*")
+                .eq("user_id", userId)
+                .order("logged_at", { ascending: true })
+                .order("id", { ascending: true })
+                .range(from, to);
 
-        if (error) throw new Error(`Failed to get meals: ${error.message}`);
-        return (data as Meal[]) ?? [];
-    });
+            if (error) throw new Error(`Failed to get meals: ${error.message}`);
+            return (data as Meal[]) ?? [];
+        },
+        1000,
+        expected,
+    );
 
     if (meals.length < expected) {
         throw new Error(
@@ -1492,18 +1527,22 @@ export async function getAllWater(userId: string): Promise<WaterEntry[]> {
     const expected = await countWater(userId);
     if (expected === 0) return [];
 
-    const entries = await fetchAllPages<WaterEntry>(async (from, to) => {
-        const { data, error } = await getSupabase()
-            .from("water_log")
-            .select("*")
-            .eq("user_id", userId)
-            .order("logged_at", { ascending: true })
-            .order("id", { ascending: true })
-            .range(from, to);
+    const entries = await fetchAllPages<WaterEntry>(
+        async (from, to) => {
+            const { data, error } = await getSupabase()
+                .from("water_log")
+                .select("*")
+                .eq("user_id", userId)
+                .order("logged_at", { ascending: true })
+                .order("id", { ascending: true })
+                .range(from, to);
 
-        if (error) throw new Error(`Failed to get water: ${error.message}`);
-        return (data as WaterEntry[]) ?? [];
-    });
+            if (error) throw new Error(`Failed to get water: ${error.message}`);
+            return (data as WaterEntry[]) ?? [];
+        },
+        1000,
+        expected,
+    );
 
     if (entries.length < expected) {
         throw new Error(
@@ -1687,18 +1726,23 @@ export async function getAllWeight(userId: string): Promise<WeightEntry[]> {
     const expected = await countWeight(userId);
     if (expected === 0) return [];
 
-    const entries = await fetchAllPages<WeightEntry>(async (from, to) => {
-        const { data, error } = await getSupabase()
-            .from("weight_log")
-            .select("*")
-            .eq("user_id", userId)
-            .order("logged_at", { ascending: true })
-            .order("id", { ascending: true })
-            .range(from, to);
+    const entries = await fetchAllPages<WeightEntry>(
+        async (from, to) => {
+            const { data, error } = await getSupabase()
+                .from("weight_log")
+                .select("*")
+                .eq("user_id", userId)
+                .order("logged_at", { ascending: true })
+                .order("id", { ascending: true })
+                .range(from, to);
 
-        if (error) throw new Error(`Failed to get weight: ${error.message}`);
-        return (data as WeightEntry[]) ?? [];
-    });
+            if (error)
+                throw new Error(`Failed to get weight: ${error.message}`);
+            return (data as WeightEntry[]) ?? [];
+        },
+        1000,
+        expected,
+    );
 
     if (entries.length < expected) {
         throw new Error(
